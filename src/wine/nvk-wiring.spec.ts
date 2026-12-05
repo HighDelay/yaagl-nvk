@@ -28,7 +28,7 @@ vi.mock("./nvk", () => ({
 
 import { createWine } from "./wine";
 import { exec, exec2, env as hostEnvironment } from "@utils";
-import { recordNVKLaunch } from "./nvk";
+import { loadNVKRuntime, recordNVKLaunch } from "./nvk";
 
 const X64 = { architecture: "x86_64", minimumMacOSVersion: "15.0.0" } as const;
 
@@ -190,6 +190,123 @@ describe("actual Wine factory dispatch", () => {
       DXVK_ENABLE_NVAPI: "0",
       WINE_NVK_EXPERIMENTAL: "",
     });
+  });
+
+  it("applies the D3D11 route's own DLSS choice to the real Wine child environment and launch record", async () => {
+    const wine = await createWine({
+      prefix: "/prefix",
+      distro: {
+        id: "nvk",
+        displayName: "NVK",
+        remoteUrl: "local://nvk-runtime",
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
+      },
+    });
+    await wine.setProps({
+      retina: false,
+      leftCmd: false,
+      useNVKD3D11DLSS: true,
+    });
+    vi.mocked(exec2).mockClear();
+    await wine.exec2("game.exe", [], {}, "/d3d11/game.log");
+    expect(vi.mocked(exec2).mock.calls[0][1]).toMatchObject({
+      DXVK_ENABLE_NVAPI: "1",
+      WINE_NVK_EXPERIMENTAL: "dlss",
+      WINEDLLOVERRIDES: "d3d11,dxgi,nvapi64,nvngx,_nvngx=n",
+      DXVK_HUD: "devinfo,fps,frametimes,scale=1.25",
+      NVK_HUD: "0",
+    });
+    expect(recordNVKLaunch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "/d3d11/game.log.nvk",
+      false,
+      true
+    );
+
+    // The shared choice belongs to the D3D12 route and cannot enable it here.
+    await wine.setProps({ retina: false, leftCmd: false, useNVKDLSS: true });
+    vi.mocked(exec2).mockClear();
+    await wine.exec2("game.exe", [], {}, "/shared/game.log");
+    expect(vi.mocked(exec2).mock.calls[0][1]).toMatchObject({
+      DXVK_ENABLE_NVAPI: "0",
+      WINEDLLOVERRIDES: "d3d11,dxgi=n",
+    });
+    expect(recordNVKLaunch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "/shared/game.log.nvk",
+      false,
+      false
+    );
+
+    // Once D3D12 is selected, the shared choice governs and this one is ignored.
+    await wine.setProps({
+      retina: false,
+      leftCmd: false,
+      useNVKD3D12: true,
+      useNVKD3D11DLSS: true,
+    });
+    vi.mocked(exec2).mockClear();
+    await wine.exec2("game.exe", [], {}, "/d3d12/game.log");
+    expect(vi.mocked(exec2).mock.calls[0][1]).toMatchObject({
+      DXVK_ENABLE_NVAPI: "0",
+      WINEDLLOVERRIDES: "d3d11,dxgi,d3d12,d3d12core=n",
+    });
+    expect(recordNVKLaunch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "/d3d12/game.log.nvk",
+      true,
+      false
+    );
+  });
+
+  it("rejects the D3D11 DLSS choice on a provider without NGX/NVAPI", async () => {
+    vi.mocked(loadNVKRuntime).mockResolvedValueOnce({
+      root: "/Library/GPUBundles/nvmtl/wine",
+      wineRoot: "/Volumes/Games/launcher/wine-nvk",
+      wine: "/Volumes/Games/launcher/wine-nvk/bin/wine",
+      id: "old-runtime",
+      supportsD3d12: true,
+      supportsDLSS: false,
+    } as Awaited<ReturnType<typeof loadNVKRuntime>>);
+    const wine = await createWine({
+      prefix: "/prefix",
+      distro: {
+        id: "nvk",
+        displayName: "NVK",
+        remoteUrl: "local://nvk-runtime",
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
+      },
+    });
+    await expect(
+      wine.setProps({ retina: false, leftCmd: false, useNVKD3D11DLSS: true })
+    ).rejects.toThrow("containing NGX/NVAPI");
+  });
+
+  it("ignores the D3D11 DLSS choice on a backend that is not NVK", async () => {
+    const wine = await createWine({
+      prefix: "/prefix",
+      distro: {
+        id: "dxmt",
+        displayName: "DXMT",
+        remoteUrl: "test",
+        attributes: { ...X64, renderBackend: "dxmt" },
+      },
+    });
+    await wine.setProps({
+      retina: false,
+      leftCmd: false,
+      useNVKD3D11DLSS: true,
+    });
+    vi.mocked(exec2).mockClear();
+    await wine.exec2("game.exe", [], {}, "/dxmt/game.log");
+    const environment = vi.mocked(exec2).mock.calls[0][1] ?? {};
+    for (const name of [
+      "DXVK_ENABLE_NVAPI",
+      "WINE_NVK_EXPERIMENTAL",
+      "NVK_EXPERIMENTAL",
+    ])
+      expect(environment).not.toHaveProperty(name);
+    expect(recordNVKLaunch).not.toHaveBeenCalled();
   });
 
   it("forwards explicit host HUD/config options only through the NVK factory", async () => {

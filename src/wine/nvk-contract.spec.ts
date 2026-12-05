@@ -8,7 +8,7 @@ import {
 } from "./nvk-contract";
 
 describe("native NVK launch contract", () => {
-  it("offers the shared backend for all three games in both regions", () => {
+  it("offers the shared backend for all four games in both regions", () => {
     for (const channel of [
       "napos",
       "napcn",
@@ -16,6 +16,8 @@ describe("native NVK launch contract", () => {
       "hk4ecn",
       "hkrpgos",
       "hkrpgcn",
+      "hygos",
+      "hygcn",
     ]) {
       expect(supportsNVKChannel(channel)).toBe(true);
     }
@@ -100,6 +102,77 @@ describe("native NVK launch contract", () => {
     expect(d3d11.DXVK_ENABLE_NVAPI).toBe("0");
     expect(d3d11.WINE_NVK_EXPERIMENTAL).toBe("");
     expect(d3d11.WINE_NVK_HUD).toBe("0");
+  });
+  it("offers DLSS on the D3D11 route only to a game that opts in", () => {
+    const env = nvkEnvironment(
+      "/runtime",
+      "/state",
+      { WINEDLLOVERRIDES: "wininet=b" },
+      true,
+      false,
+      true,
+      true
+    );
+    expect(env.DXVK_ENABLE_NVAPI).toBe("1");
+    expect(env.NVK_EXPERIMENTAL).toBe("dlss");
+    expect(env.WINE_NVK_EXPERIMENTAL).toBe("dlss");
+    // The driver's D3D11 launch: the DXVK pair plus NGX/NVAPI, no D3D12 DLLs.
+    expect(env.WINEDLLOVERRIDES).toBe(
+      "wininet=b;d3d11,dxgi,nvapi64,nvngx,_nvngx=n"
+    );
+    expect(env.WINEDLLOVERRIDES).not.toContain("d3d12");
+    // Rendering still goes through DXVK: its HUD, not the native presentation HUD.
+    expect(env.DXVK_HUD).toBe("devinfo,fps,frametimes,scale=1.25");
+    expect(env.NVK_HUD).toBe("0");
+    expect(env.WINE_NVK_HUD).toBe("0");
+    expect(nvkOverrides("", false, true)).toBe(
+      "d3d11,dxgi,nvapi64,nvngx,_nvngx=n"
+    );
+    // Neither half alone enables it.
+    for (const [requested, optedIn] of [
+      [false, true],
+      [true, false],
+    ]) {
+      const off = nvkEnvironment(
+        "/runtime",
+        "/state",
+        {},
+        true,
+        false,
+        requested,
+        optedIn
+      );
+      expect(off.DXVK_ENABLE_NVAPI).toBe("0");
+      expect(off.WINE_NVK_EXPERIMENTAL).toBe("");
+      expect(off.WINEDLLOVERRIDES).toBe("d3d11,dxgi=n");
+    }
+  });
+  it("leaves the D3D12 route's DLSS and HUD unchanged by the D3D11 opt-in", () => {
+    const env = nvkEnvironment(
+      "/runtime",
+      "/state",
+      {},
+      true,
+      true,
+      true,
+      true
+    );
+    expect(env.WINEDLLOVERRIDES).toBe(
+      "d3d11,dxgi,d3d12,d3d12core,nvapi64,nvngx,_nvngx=n"
+    );
+    expect(env.NVK_HUD).toBe("fps,frametimes");
+    expect(env.DXVK_HUD).toBe("0");
+    const plain = nvkEnvironment(
+      "/runtime",
+      "/state",
+      {},
+      true,
+      true,
+      false,
+      true
+    );
+    expect(plain.DXVK_ENABLE_NVAPI).toBe("0");
+    expect(plain.WINEDLLOVERRIDES).toBe("d3d11,dxgi,d3d12,d3d12core=n");
   });
   it("does not let an inherited experimental flag override the disabled DLSS setting", () => {
     const env = nvkEnvironment(

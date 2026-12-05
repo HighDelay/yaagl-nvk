@@ -118,7 +118,14 @@ export async function prepareNVKPrefix(
 export async function prepareNVKGame(
   wine: Pick<Wine, "prefix" | "attributes">,
   gameDir: string,
-  options: { reshade?: boolean; hdr?: boolean; d3d12?: boolean; dlss?: boolean }
+  options: {
+    reshade?: boolean;
+    hdr?: boolean;
+    d3d12?: boolean;
+    dlss?: boolean;
+    // DLSS choice for a game that renders with D3D11 (Petit Planet).
+    d3d11Dlss?: boolean;
+  }
 ) {
   if (wine.attributes.renderBackend !== "dxvk-nvk") return;
   if (options.reshade) {
@@ -136,7 +143,9 @@ export async function prepareNVKGame(
     throw new Error(
       "Update the driver Wine/NVK runtime to a build containing vkd3d-proton for D3D12."
     );
-  const dlss = options.d3d12 === true && options.dlss === true;
+  // Each rendering route has its own DLSS choice; D3D11 is the default route.
+  const dlss =
+    options.d3d12 === true ? options.dlss === true : options.d3d11Dlss === true;
   if (dlss && !runtime.supportsDLSS)
     throw new Error(
       "Update the driver Wine/NVK runtime to a build containing NGX/NVAPI for DLSS."

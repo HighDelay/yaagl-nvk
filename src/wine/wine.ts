@@ -39,6 +39,7 @@ export async function createWine(options: {
   let dxvkHudEnabled = true;
   let nativeD3d12 = false;
   let nativeDLSS = false;
+  let nativeD3D11DLSS = false;
   const nvkHostOptions: Record<string, string> = {};
   if (nvk) {
     for (const name of [
@@ -135,7 +136,8 @@ export async function createWine(options: {
       base,
       dxvkHudEnabled,
       nativeD3d12,
-      nativeDLSS
+      nativeDLSS,
+      nativeD3D11DLSS
     );
     // Prefix initialization creates system32 before the native pair can be
     // installed. Configuration helpers must not require that pair prematurely.
@@ -186,6 +188,7 @@ export async function createWine(options: {
     dxvkHud?: boolean;
     useNVKD3D12?: boolean;
     useNVKDLSS?: boolean;
+    useNVKD3D11DLSS?: boolean;
   }) {
     dxvkHudEnabled = props.dxvkHud !== false;
     if (nvk && props.useNVKD3D12 && !nvk.supportsD3d12)
@@ -193,7 +196,10 @@ export async function createWine(options: {
         "Update the driver Wine/NVK runtime for vkd3d-proton D3D12."
       );
     nativeD3d12 = !!nvk && props.useNVKD3D12 === true;
-    nativeDLSS = nativeD3d12 && props.useNVKDLSS === true;
+    // Each rendering route has its own DLSS choice. The D3D11 one belongs to a
+    // game with no D3D12 renderer (Petit Planet); other games never set it.
+    nativeD3D11DLSS = !!nvk && !nativeD3d12 && props.useNVKD3D11DLSS === true;
+    nativeDLSS = (nativeD3d12 && props.useNVKDLSS === true) || nativeD3D11DLSS;
     if (nativeDLSS && !nvk?.supportsDLSS)
       throw new Error(
         "Update the driver Wine/NVK runtime to a build containing NGX/NVAPI for DLSS."

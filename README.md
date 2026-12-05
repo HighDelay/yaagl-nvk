@@ -1,7 +1,7 @@
 # YAAGL NVK
 
-This fork adds an **NVIDIA NVK + DXVK** backend for ZZZ, Genshin Impact
-and Honkai: Star Rail using [HighDelay's NVIDIA driver](https://github.com/HighDelay/nvidia-macos-driver).
+This fork adds an **NVIDIA NVK + DXVK** backend for ZZZ, Genshin Impact,
+Honkai: Star Rail and Petit Planet using [HighDelay's NVIDIA driver](https://github.com/HighDelay/nvidia-macos-driver).
 It keeps separate game prefixes and bypasses MoltenVK/NVMTL shader translation for
 D3D11 rendering. It adds optional ZZZ D3D12/vkd3d, DLSS support and a native HUD
 when a matching driver provider is installed. [Setup and test status](docs/NVK.md).
@@ -16,10 +16,16 @@ were also confirmed. Settings has separate D3D12, DLSS and HUD controls; DLSSG
 uses normal GPU checks and is not verified. D3D12/DLSS require the 2.6.4
 Wine/NVK driver provider or newer.
 
+**Petit Planet** renders with Direct3D 11 only (no D3D12 renderer) and has an
+optional, default-off experimental DLSS setting on this backend. The driver's
+D3D11 DLSS SR probe passed, but no D3D11 game, Petit Planet included, has been
+tested with DLSS on NVK hardware yet.
+
 All launchers enable **`WINEMSYNC=1`** from Wine prefix setup through game launch.
 ZZZ at 1080p High improved from 41–50 to 60–74 FPS in the user's MSync comparison
 on RTX 2060 SUPER / Tahoe 26.7.1; results vary by workload. **Steam Patch** and
-**Timeout fix** now default on for GI and ZZZ, and off for HSR. Existing saved
+**Timeout fix** now default on for GI and ZZZ, and off for HSR; Petit Planet
+defaults Steam Patch on and Timeout fix off. Existing saved
 choices remain; use **Apply Recommended Settings** to update an older GI profile.
 
 Based on [Yet another anime game launcher](https://github.com/yaagl/yet-another-anime-game-launcher).
@@ -67,7 +73,7 @@ Use it at your own risk. Or enjoying it with a new f2p account.
 
 - Download the launcher archive from [Releases](https://github.com/HighDelay/yaagl-nvk/releases/latest).
 
-- Extract the whole folder, open `ZZZ/`, `GI/` or `HSR/`, then open **Start YAAGL NVK.command**. Keep its app and `launcher-data` folder together; the app is not a standalone bundle.
+- Extract the whole folder, open `ZZZ/`, `GI/`, `HSR/` or `PP/` (Petit Planet), then open **Start YAAGL NVK.command**. Keep its app and `launcher-data` folder together; the app is not a standalone bundle.
 
 - Follow the [setup instructions](docs/NVK.md). Each game's prefix and settings stay inside its launcher folder; game files can be stored separately.
 <!--

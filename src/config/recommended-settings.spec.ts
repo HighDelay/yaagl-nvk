@@ -35,6 +35,8 @@ describe("recommended Wine and launch settings", () => {
     "hk4ecn",
     "hkrpgos",
     "hkrpgcn",
+    "hygos",
+    "hygcn",
   ]) {
     it(`${channel}: keeps a configured NVK profile and uses game-specific defaults`, async () => {
       storage.set("wine_state", "ready");
@@ -46,14 +48,34 @@ describe("recommended Wine and launch settings", () => {
       expect(
         vi.mocked(setKey).mock.calls.some(([key]) => key.startsWith("wine_"))
       ).toBe(false);
+      // Petit Planet has no timeout fix; it takes upstream's Steam helper.
       const expected = String(
         channel.startsWith("nap") || channel.startsWith("hk4e")
       );
-      expect(storage.get("config_steam_patch")).toBe(expected);
+      expect(storage.get("config_steam_patch")).toBe(
+        String(expected === "true" || channel.startsWith("hyg"))
+      );
       expect(storage.get("config_timeout_fix")).toBe(expected);
       expect(storage.get("config_block_net")).toBe(
         String(channel.startsWith("hkrpg"))
       );
+    });
+  }
+
+  for (const channel of ["napos", "napcn", "hygos", "hygcn"]) {
+    it(`${channel}: never changes the saved D3D12 or DLSS choices`, async () => {
+      storage.set("wine_state", "ready");
+      storage.set("wine_tag", NVK_RUNTIME_ID);
+      storage.set("config_use_d3d12_nvk", "true");
+      storage.set("config_use_dlss_nvk", "true");
+      storage.set("config_use_dlss_d3d11_nvk", "true");
+      await applyRecommendedSettings(channel);
+      expect(storage.get("config_use_d3d12_nvk")).toBe("true");
+      expect(storage.get("config_use_dlss_nvk")).toBe("true");
+      expect(storage.get("config_use_dlss_d3d11_nvk")).toBe("true");
+      expect(
+        vi.mocked(setKey).mock.calls.some(([key]) => /d3d12|dlss/.test(key))
+      ).toBe(false);
     });
   }
 

@@ -16,6 +16,8 @@ import {
 import icon from "../../../icons/Paimon.cr.png";
 import createPatchOff from "./config/patch-off";
 import createSteamPatch from "./config/steam-patch";
+import createDLSS from "./config/dlss";
+import { prepareNVKGame } from "../../../wine/nvk";
 
 export async function createHYGChannelClient({
   server,
@@ -35,6 +37,11 @@ export async function createHYGChannelClient({
     uiContent: await getGameArtwork(locale, server, icon),
     async *launch(config: Config) {
       if (!(await game.canLaunch())) return;
+      // Petit Planet renders with Direct3D 11 only; DLSS has its own choice.
+      await prepareNVKGame(wine, game.installDir(), {
+        reshade: config.reshade,
+        d3d11Dlss: config.useNVKD3D11DLSS,
+      });
       if (config.reshade) {
         yield* checkAndDownloadReshade(aria2, wine, game.installDir());
       }
@@ -64,9 +71,19 @@ export async function createHYGChannelClient({
     async createConfig(locale: Locale, config: Partial<Config>) {
       const [PO] = await createPatchOff({ locale, config });
       const [SP] = await createSteamPatch({ locale, config });
+      const [DL] = await createDLSS({
+        config,
+        nativeNVK: wine.attributes.renderBackend === "dxvk-nvk",
+      });
 
       return function () {
-        return [locale.get("GAME_VERSION"), game.gameVersion(), <PO />, <SP />];
+        return [
+          locale.get("GAME_VERSION"),
+          game.gameVersion(),
+          <PO />,
+          <SP />,
+          <DL />,
+        ];
       };
     },
   };

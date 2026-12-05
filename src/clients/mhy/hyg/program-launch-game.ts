@@ -15,6 +15,7 @@ import {
 import { Wine } from "@wine";
 import { Config } from "@config";
 import { patchProgram, patchRevertProgram } from "../patch";
+import { graphicsArguments } from "../../../wine/nvk-contract";
 
 export async function* launchGameProgram({
   gameDir,
@@ -33,13 +34,21 @@ export async function* launchGameProgram({
   yield ["setStateText", "PATCHING"];
 
   await fixWebview(wine, server);
-  await wine.setProps(config);
+  // Petit Planet has no D3D12 renderer: a stored D3D12 preference must never
+  // select the D3D12 route, so NVK stays on D3D11 (with or without DLSS) and
+  // the other backends add no graphics argument, as GI and HSR do.
+  await wine.setProps({ ...config, useNVKD3D12: false });
   if (wine.attributes.renderBackend == "dxmt") await wine.setNVExtension();
 
+  const graphicsArgs = graphicsArguments(
+    wine.attributes.renderBackend,
+    false,
+    false
+  );
   const cmd = `@echo off
 cd "%~dp0"
 cd /d "${wine.toWinePath(gameDir)}"
-"${wine.toWinePath(join(gameDir, gameExecutable))}"`;
+"${wine.toWinePath(join(gameDir, gameExecutable))}" ${graphicsArgs.join(" ")}`;
   await writeFile(resolve("config.bat"), cmd);
   yield* patchProgram(gameDir, wine, server, config);
   await mkdirp(resolve("./logs"));
@@ -52,7 +61,7 @@ cd /d "${wine.toWinePath(gameDir)}"
     await wine.exec2(
       config.steamPatch ? "C:\\windows\\system32\\steam.exe" : "cmd",
       config.steamPatch
-        ? [wine.toWinePath(join(gameDir, gameExecutable))]
+        ? [wine.toWinePath(join(gameDir, gameExecutable)), ...graphicsArgs]
         : ["/c", `${wine.toWinePath(resolve("./config.bat"))}`],
       {
         MTL_HUD_ENABLED: config.metalHud ? "1" : "0",

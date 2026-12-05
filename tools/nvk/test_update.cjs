@@ -10,6 +10,8 @@ const { test, afterEach } = require("node:test");
 const updater = require("./update-launcher.js");
 const temporary = [];
 const names = { zzz: "ZZZ", gi: "GI", hsr: "HSR" };
+// Petit Planet joined later: older archives and installations have three games.
+const four = { ...names, pp: "PP" };
 const hash = text => crypto.createHash("sha256").update(text).digest("hex");
 function put(file, text, mode = 0o644) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -84,7 +86,7 @@ afterEach(() => {
 function game(root, key, version, region = "global", incoming = false) {
   fs.mkdirSync(root, { recursive: true });
   const channel =
-    { zzz: "nap", gi: "hk4e", hsr: "hkrpg" }[key] +
+    { zzz: "nap", gi: "hk4e", hsr: "hkrpg", pp: "hyg" }[key] +
     (region === "global" ? "os" : "cn");
   const id = "com.highdelay.yaagl.nvk." + channel;
   put(
@@ -142,9 +144,9 @@ function game(root, key, version, region = "global", incoming = false) {
   }
   return persistent;
 }
-function combined(root, version, incoming) {
+function combined(root, version, incoming, games = names) {
   const state = {};
-  for (const [key, name] of Object.entries(names)) {
+  for (const [key, name] of Object.entries(games)) {
     const saved = game(path.join(root, name), key, version, "global", incoming);
     for (const [p, value] of Object.entries(saved))
       state[name + "/" + p] = value;
@@ -169,14 +171,14 @@ function preserved(root, state) {
   for (const [name, value] of Object.entries(state))
     assert.equal(fs.readFileSync(path.join(root, name), "utf8"), value, name);
 }
-function setup(all = false) {
+function setup(all = false, installed = names, shipped = installed) {
   const base = fixture(),
     source = path.join(base, "new"),
     target = path.join(base, "old");
   const state = all
-    ? combined(target, "0.2.1", false)
+    ? combined(target, "0.2.1", false, installed)
     : game(target, "hsr", "0.2.1");
-  if (all) combined(source, "0.2.2", true);
+  if (all) combined(source, "0.2.2", true, shipped);
   else game(source, "hsr", "0.2.2", "global", true);
   return { base, source, target, state, io: io() };
 }
@@ -444,6 +446,131 @@ test("bad app signature is rejected before staging", () => {
   assert.equal(
     fs.existsSync(path.join(f.target, ".yaagl-update-backups")),
     false
+  );
+  preserved(f.target, f.state);
+});
+
+test("updates all four games when Petit Planet is installed and shipped", () => {
+  const f = setup(true, four),
+    result = updater.update(f.io, f.source, f.target, false);
+  assert.deepEqual(result.games, ["ZZZ", "GI", "HSR", "PP"]);
+  assert.deepEqual(result.not_installed, []);
+  preserved(f.target, f.state);
+  for (const name of Object.values(four))
+    assert.equal(installedVersion(path.join(f.target, name)), "0.2.2");
+});
+test("a three-game installation is updated and told Petit Planet was not added", () => {
+  const f = setup(true, names, four),
+    result = updater.update(f.io, f.source, f.target, false);
+  assert.deepEqual(result.games, ["ZZZ", "GI", "HSR"]);
+  assert.deepEqual(result.not_installed, ["PP"]);
+  assert.equal(fs.existsSync(path.join(f.target, "PP")), false);
+  preserved(f.target, f.state);
+  for (const name of Object.values(names))
+    assert.equal(installedVersion(path.join(f.target, name)), "0.2.2");
+  assert.match(
+    updater.summarize(result),
+    /^Updated ZZZ, GI, HSR\..*\nPP is not installed here and was not added/s
+  );
+});
+test("a dry run reports a game that an update would not add", () => {
+  const f = setup(true, names, four),
+    before = updater.fingerprint(f.io, f.base, "old"),
+    result = updater.update(f.io, f.source, f.target, true);
+  assert.deepEqual(result.not_installed, ["PP"]);
+  assert.equal(updater.fingerprint(f.io, f.base, "old"), before);
+  assert.match(
+    updater.summarize(result),
+    /^Ready to update ZZZ, GI, HSR: \d+ program items\. No files changed\.\nPP is not installed here/
+  );
+});
+test("an older three-game archive leaves an installed Petit Planet alone", () => {
+  const f = setup(true, four, names),
+    result = updater.update(f.io, f.source, f.target, false);
+  assert.deepEqual(result.games, ["ZZZ", "GI", "HSR"]);
+  assert.deepEqual(result.not_installed, []);
+  assert.equal(installedVersion(path.join(f.target, "PP")), "0.2.1");
+  preserved(f.target, f.state);
+  assert.doesNotMatch(updater.summarize(result), /not installed here/);
+});
+test("a per-game Petit Planet update can select a combined installation that has it", () => {
+  const f = setup(true, four);
+  updater.update(f.io, path.join(f.source, "PP"), f.target, false);
+  assert.equal(installedVersion(path.join(f.target, "PP")), "0.2.2");
+  assert.equal(installedVersion(path.join(f.target, "HSR")), "0.2.1");
+  preserved(f.target, f.state);
+});
+test("a per-game Petit Planet update explains how to add it to an installation without it", () => {
+  const f = setup(true, names, four);
+  assert.throws(
+    () => updater.update(f.io, path.join(f.source, "PP"), f.target, false),
+    /no PP launcher folder.*Copy that folder/
+  );
+  assert.equal(
+    fs.existsSync(path.join(f.target, ".yaagl-update-backups")),
+    false
+  );
+  preserved(f.target, f.state);
+});
+test("a standalone Petit Planet installation updates like any other game", () => {
+  const base = fixture(),
+    source = path.join(base, "new"),
+    target = path.join(base, "old"),
+    state = game(target, "pp", "0.2.1");
+  game(source, "pp", "0.2.2", "global", true);
+  const result = updater.update(io(), source, target, false);
+  assert.deepEqual(result.games, ["PP"]);
+  assert.equal(installedVersion(target), "0.2.2");
+  preserved(target, state);
+});
+test("rollback restores all four games and keeps Petit Planet's data", () => {
+  const f = setup(true, four),
+    result = updater.update(f.io, f.source, f.target, false);
+  const record = JSON.parse(
+    fs.readFileSync(path.join(result.backup, "transaction.json"))
+  );
+  assert.ok(record.data_roots.includes("PP/launcher-data"));
+  f.state["PP/launcher-data/wineprefix-nvk/user.reg"] = "new saved progress";
+  put(
+    path.join(f.target, "PP/launcher-data/wineprefix-nvk/user.reg"),
+    "new saved progress"
+  );
+  updater.rollback(f.io, result.backup);
+  preserved(f.target, f.state);
+  for (const name of Object.values(four))
+    assert.equal(installedVersion(path.join(f.target, name)), "0.2.1");
+});
+test("failure in Petit Planet after the other games changed restores all four", () => {
+  const f = setup(true, four),
+    original = f.io.move,
+    target = fs.realpathSync(f.target);
+  let injected = false;
+  f.io.move = (from, to) => {
+    if (!injected && to === path.join(target, "PP/launcher-data/dist")) {
+      injected = true;
+      throw Error("late failure");
+    }
+    original(from, to);
+  };
+  assert.throws(
+    () => updater.update(f.io, f.source, f.target, false),
+    /late failure/
+  );
+  assert.ok(injected);
+  preserved(f.target, f.state);
+  for (const name of Object.values(four))
+    assert.equal(installedVersion(path.join(f.target, name)), "0.2.1");
+});
+test("a rollback record cannot target Petit Planet's Wine prefix", () => {
+  const f = setup(true, four),
+    result = updater.update(f.io, f.source, f.target, false);
+  const file = path.join(result.backup, "transaction.json"),
+    record = JSON.parse(fs.readFileSync(file));
+  record.entries[0].path = "PP/launcher-data/wineprefix-nvk";
+  json(file, record);
+  assert.throws(
+    () => updater.rollback(f.io, result.backup),
+    /Invalid rollback path/
   );
   preserved(f.target, f.state);
 });

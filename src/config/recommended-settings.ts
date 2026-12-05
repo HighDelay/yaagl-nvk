@@ -23,10 +23,15 @@ export async function applyRecommendedSettings(
   }
 
   if (native) {
-    // ZZZ and GI use their confirmed startup workarounds; HSR keeps Jadeite.
+    // ZZZ and GI use their confirmed startup workarounds; Petit Planet uses
+    // upstream's recommended Steam helper and has no timeout fix; HSR keeps
+    // Jadeite. D3D12/DLSS choices are never changed here.
     const workarounds =
       channelClient.startsWith("nap") || channelClient.startsWith("hk4e");
-    await setKey("config_steam_patch", String(workarounds));
+    await setKey(
+      "config_steam_patch",
+      String(workarounds || channelClient.startsWith("hyg"))
+    );
     await setKey("config_timeout_fix", String(workarounds));
     await setKey("config_block_net", String(channelClient.startsWith("hkrpg")));
     return recommendedTag;

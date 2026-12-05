@@ -4,9 +4,16 @@ import { join } from "path-browserify";
 export const NVK_RUNTIME_ID = "driver-nvk-wine-11.0-1";
 
 export function supportsNVKChannel(channel: string): boolean {
-  return ["napos", "napcn", "hk4eos", "hk4ecn", "hkrpgos", "hkrpgcn"].includes(
-    channel
-  );
+  return [
+    "napos",
+    "napcn",
+    "hk4eos",
+    "hk4ecn",
+    "hkrpgos",
+    "hkrpgcn",
+    "hygos",
+    "hygcn",
+  ].includes(channel);
 }
 
 export function nvkPrefix(prefix: string): string {
@@ -21,7 +28,9 @@ export function nvkOverrides(
   const managed = d3d12
     ? ["d3d11", "dxgi", "d3d12", "d3d12core"]
     : ["d3d11", "dxgi"];
-  if (d3d12 && dlss) managed.push("nvapi64", "nvngx", "_nvngx");
+  // NGX/NVAPI work on either API: the driver documents D3D11 DLSS as the DXVK
+  // pair plus these three, without the D3D12 DLLs.
+  if (dlss) managed.push("nvapi64", "nvngx", "_nvngx");
   const preserved = previous
     .split(";")
     .map(clause => {
@@ -46,9 +55,14 @@ export function nvkEnvironment(
   caller: Record<string, string>,
   hudEnabled = true,
   d3d12 = false,
-  requestedDLSS = false
+  requestedDLSS = false,
+  dlssOnD3D11 = false
 ): Record<string, string> {
-  const dlss = d3d12 && requestedDLSS;
+  // DLSS follows the D3D12 route. A game that only renders with D3D11 (Petit
+  // Planet) opts in separately, as the driver documents: DXVK and DXVK-NVAPI
+  // with no D3D12 DLLs, keeping the DXVK HUD. The game's own launch arguments
+  // choose its API.
+  const dlss = requestedDLSS && (d3d12 || dlssOnD3D11);
   return {
     ...caller,
     DYLD_LIBRARY_PATH: join(root, "lib"),

@@ -5,8 +5,12 @@ var YAAGLUpdater = (function () {
     zzz: "YAAGL NVK - ZZZ.app",
     gi: "YAAGL NVK - Genshin Impact.app",
     hsr: "YAAGL NVK - Honkai Star Rail.app",
+    pp: "YAAGL NVK - Petit Planet.app",
   };
-  var GAME_DIRS = { zzz: "ZZZ", gi: "GI", hsr: "HSR" };
+  var GAME_DIRS = { zzz: "ZZZ", gi: "GI", hsr: "HSR", pp: "PP" };
+  // Added after the first combined packages: older archives and installations
+  // lack it, so a combined update skips it unless both sides have its folder.
+  var OPTIONAL_GAMES = ["pp"];
   var GAME_PATHS = [
     "launcher-data/dist",
     "launcher-data/sidecar",
@@ -239,12 +243,13 @@ var YAAGLUpdater = (function () {
       !journal.data_roots.length ||
       journal.data_roots.some(function (path) {
         return (
-          [
-            "launcher-data",
-            "ZZZ/launcher-data",
-            "GI/launcher-data",
-            "HSR/launcher-data",
-          ].indexOf(path) < 0
+          ["launcher-data"]
+            .concat(
+              Object.keys(GAME_DIRS).map(function (game) {
+                return GAME_DIRS[game] + "/launcher-data";
+              })
+            )
+            .indexOf(path) < 0
         );
       })
     )
@@ -357,19 +362,33 @@ var YAAGLUpdater = (function () {
       fail("Extract the update into a separate folder before running it.");
     var incoming = manifest(io, source),
       games = [],
+      notInstalled = [],
       root = target,
       top = false;
     var targetCombined = io.stat(join(target, "COMBINED-BUILD.json"));
     if (incoming.kind === "combined" && targetCombined) {
       top = true;
       Object.keys(GAME_DIRS).forEach(function (game) {
-        games.push({
-          source: join(source, GAME_DIRS[game]),
-          target: join(target, GAME_DIRS[game]),
-          prefix: GAME_DIRS[game] + "/",
-        });
+        var from = join(source, GAME_DIRS[game]),
+          to = join(target, GAME_DIRS[game]);
+        if (
+          OPTIONAL_GAMES.indexOf(game) >= 0 &&
+          !(io.stat(from) && io.stat(to))
+        ) {
+          // A new game needs its first-run settings, which an update never
+          // creates: its folder has to be copied in from the archive.
+          if (io.stat(from)) notInstalled.push(GAME_DIRS[game]);
+          return;
+        }
+        games.push({ source: from, target: to, prefix: GAME_DIRS[game] + "/" });
       });
     } else if (incoming.kind === "game" && targetCombined) {
+      if (!io.stat(join(target, GAME_DIRS[incoming.game])))
+        fail(
+          "This installation has no " +
+            GAME_DIRS[incoming.game] +
+            " launcher folder. Copy that folder from the update archive into it to add the game."
+        );
       games.push({
         source: source,
         target: join(target, GAME_DIRS[incoming.game]),
@@ -429,7 +448,12 @@ var YAAGLUpdater = (function () {
       })
     );
     if (!entries.length || dryRun)
-      return { changed: entries.length, games: names, dry_run: !!dryRun };
+      return {
+        changed: entries.length,
+        games: names,
+        not_installed: notInstalled,
+        dry_run: !!dryRun,
+      };
     var lock = acquire(io, root),
       backup = null,
       committing = false;
@@ -518,7 +542,12 @@ var YAAGLUpdater = (function () {
       if (io.stat(join(backup, "displaced")))
         io.remove(join(backup, "displaced"));
       if (io.stat(join(backup, "new"))) io.remove(join(backup, "new"));
-      return { changed: entries.length, games: names, backup: backup };
+      return {
+        changed: entries.length,
+        games: names,
+        not_installed: notInstalled,
+        backup: backup,
+      };
     } catch (error) {
       if (committing) {
         try {
@@ -538,9 +567,43 @@ var YAAGLUpdater = (function () {
       io.remove(lock);
     }
   }
+  // Text shown after an update or rollback. A game added after the first
+  // combined packages is never created by an update, so say so instead of
+  // silently skipping it.
+  function summarize(result) {
+    var note = (result.not_installed || []).length
+      ? "\n" +
+        result.not_installed.join(", ") +
+        " is not installed here and was not added. To add it, copy its folder from the update archive into this installation."
+      : "";
+    if (result.dry_run)
+      return (
+        "Ready to update " +
+        result.games.join(", ") +
+        ": " +
+        result.changed +
+        " program items. No files changed." +
+        note
+      );
+    if (!result.changed)
+      return (
+        (result.rollback
+          ? "This update is already rolled back. No files changed."
+          : "Already up to date. No files changed.") + note
+      );
+    return (
+      (result.rollback
+        ? "Previous launcher restored."
+        : "Updated " + result.games.join(", ") + ".") +
+      " Wine prefixes, settings and caches were kept.\nBackup: " +
+      result.backup +
+      note
+    );
+  }
   return {
     update: update,
     rollback: rollback,
+    summarize: summarize,
     fingerprint: fingerprint,
     gamePaths: GAME_PATHS,
     topPaths: TOP_PATHS,
@@ -789,25 +852,7 @@ function run(argv) {
       options.dryRun
     );
   }
-  if (result.dry_run)
-    return (
-      "Ready to update " +
-      result.games.join(", ") +
-      ": " +
-      result.changed +
-      " program items. No files changed."
-    );
-  if (!result.changed)
-    return result.rollback
-      ? "This update is already rolled back. No files changed."
-      : "Already up to date. No files changed.";
-  return (
-    (result.rollback
-      ? "Previous launcher restored."
-      : "Updated " + result.games.join(", ") + ".") +
-    " Wine prefixes, settings and caches were kept.\nBackup: " +
-    result.backup
-  );
+  return YAAGLUpdater.summarize(result);
 }
 
 if (typeof module !== "undefined" && module.exports)

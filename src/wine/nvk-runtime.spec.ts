@@ -12,7 +12,7 @@ vi.mock("./nvk-wine", () => ({
     wine: "/launcher/wine-nvk/bin/wine",
   })),
 }));
-import { exec, fileOrDirExists } from "@utils";
+import { exec, fileOrDirExists, writeFile } from "@utils";
 import { loadNVKWine } from "./nvk-wine";
 import {
   INSTALLED_NVK_ROOT,
@@ -20,6 +20,7 @@ import {
   loadNVKRuntime,
   prepareNVKPrefix,
   prepareNVKGame,
+  recordNVKLaunch,
 } from "./nvk";
 const installed = INSTALLED_NVK_ROOT;
 const X64 = { architecture: "x86_64", minimumMacOSVersion: "15.0.0" } as const;
@@ -157,6 +158,111 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
       ],
       { WINEMSYNC: "1" }
     );
+  });
+  describe("DLSS for a game that renders with D3D11", () => {
+    const wine = {
+      prefix: "/prefix",
+      attributes: { ...X64, renderBackend: "dxvk-nvk" as const },
+    };
+    const dlssInstall = [
+      installed + "/bin/nvk-runtime",
+      "install-dlss",
+      installed,
+      "/prefix",
+      "/launcher/wine-nvk/bin/wine",
+    ];
+    function mutations() {
+      return vi
+        .mocked(exec)
+        .mock.calls.map(call => call[0] as string[])
+        .filter(call => call[0].endsWith("nvk-runtime") && call[1] !== "check");
+    }
+    beforeEach(() => {
+      manifest.vkd3d = { version: "3.1", source_revision: "upstream" };
+      manifest.dlss = { nvapi_version: "0.9.2", ngx_version: "610.57.04" };
+    });
+
+    it("installs DLSS without selecting D3D12", async () => {
+      await prepareNVKGame(wine, "/game", { d3d11Dlss: true });
+      expect(mutations()).toEqual([dlssInstall]);
+      expect(exec).toHaveBeenCalledWith(dlssInstall, { WINEMSYNC: "1" });
+    });
+
+    it("keeps each route's DLSS choice separate", async () => {
+      // The shared choice needs D3D12, so it never enables DLSS on D3D11.
+      await prepareNVKGame(wine, "/game", { dlss: true });
+      expect(mutations()).toEqual([
+        [installed + "/bin/nvk-runtime", "install", installed, "/prefix"],
+      ]);
+      vi.mocked(exec).mockClear();
+      // The D3D11 choice does not apply once D3D12 is selected.
+      await prepareNVKGame(wine, "/game", { d3d12: true, d3d11Dlss: true });
+      expect(mutations()).toEqual([
+        [installed + "/bin/nvk-runtime", "install-d3d12", installed, "/prefix"],
+      ]);
+    });
+
+    it("turns DLSS off again with the helper's rollback and only the DXVK pair", async () => {
+      vi.mocked(fileOrDirExists).mockResolvedValue(true);
+      await prepareNVKGame(wine, "/game", { d3d11Dlss: false });
+      expect(mutations()).toEqual([
+        [
+          installed + "/bin/nvk-runtime",
+          "restore-dlss",
+          installed,
+          "/prefix",
+          "/launcher/wine-nvk/bin/wine",
+        ],
+        [installed + "/bin/nvk-runtime", "install", installed, "/prefix"],
+      ]);
+    });
+
+    it("records a D3D11 launch with DLSS and without the D3D12 pair", async () => {
+      const runtime = await loadNVKRuntime();
+      await recordNVKLaunch(runtime, "/run/dlss.nvk", false, true);
+      await recordNVKLaunch(runtime, "/run/plain.nvk", false, false);
+      const [dlss, plain] = vi
+        .mocked(writeFile)
+        .mock.calls.map(call => JSON.parse(String(call[1])));
+      expect(dlss).toMatchObject({
+        game_api: "D3D11",
+        dlss_enabled: true,
+        dlss: manifest.dlss,
+      });
+      expect(dlss).not.toHaveProperty("vkd3d");
+      expect(plain).toMatchObject({ game_api: "D3D11", dlss_enabled: false });
+      expect(plain).not.toHaveProperty("dlss");
+    });
+
+    it("rejects an old provider before modifying the prefix", async () => {
+      delete manifest.dlss;
+      await expect(
+        prepareNVKGame(wine, "/game", { d3d11Dlss: true })
+      ).rejects.toThrow("containing NGX/NVAPI");
+      expect(mutations()).toEqual([]);
+    });
+
+    it("checks the game folder only for the files this route loads", async () => {
+      // The D3D11 launch overrides DXVK and NGX/NVAPI, never the D3D12 pair.
+      vi.mocked(Neutralino.filesystem.readDirectory).mockResolvedValue([
+        { entry: "d3d12core.dll", type: "FILE" },
+      ]);
+      await prepareNVKGame(wine, "/game", { d3d11Dlss: true });
+      expect(mutations()).toEqual([dlssInstall]);
+      vi.mocked(exec).mockClear();
+      vi.mocked(Neutralino.filesystem.readDirectory).mockResolvedValue([
+        { entry: "nvngx.dll", type: "FILE" },
+      ]);
+      await expect(
+        prepareNVKGame(wine, "/game", { d3d11Dlss: true })
+      ).rejects.toThrow("existing nvngx.dll");
+      expect(mutations()).toEqual([]);
+      // Without DLSS the route never loads NGX files either.
+      await prepareNVKGame(wine, "/game", { d3d11Dlss: false });
+      expect(mutations()).toEqual([
+        [installed + "/bin/nvk-runtime", "install", installed, "/prefix"],
+      ]);
+    });
   });
   it("uses the installed provider and the separately prepared Wine loader", async () => {
     expect(await loadNVKRuntime()).toMatchObject({

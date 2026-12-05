@@ -16,6 +16,7 @@ games = {
     "zzz": {"name": "ZZZ", "channel": "nap", "icon": "ZZZ_Bang.cr.png"},
     "gi": {"name": "Genshin Impact", "channel": "hk4e", "icon": "Paimon.cr.png"},
     "hsr": {"name": "Honkai Star Rail", "channel": "hkrpg", "icon": "March7th.cr.png"},
+    "pp": {"name": "Petit Planet", "channel": "hyg", "icon": "Paimon.cr.png"},
 }
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--game", choices=games, required=True)
@@ -66,8 +67,9 @@ initial = {"wine_state": "update", "wine_update_tag": "driver-nvk-wine-11.0-1",
            "wine_update_url": "local://nvk-runtime", "config_block_net": str(args.game == "hsr").lower()}
 if game_dir:
     initial["game_install_dir"] = game_dir
-workarounds = "true" if args.game in ("zzz", "gi") else "false"
-initial.update({"config_steam_patch": workarounds, "config_timeout_fix": workarounds})
+# Petit Planet takes the Steam helper but has no Wine timeout fix of its own.
+initial.update({"config_steam_patch": str(args.game in ("zzz", "gi", "pp")).lower(),
+                "config_timeout_fix": str(args.game in ("zzz", "gi")).lower()})
 for key, value in initial.items():
     (storage / (key + ".neustorage")).write_text(value)
 app_name = "YAAGL NVK - " + game["name"] + ".app"

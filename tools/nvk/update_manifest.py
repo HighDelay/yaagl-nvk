@@ -9,6 +9,7 @@ APPS = {
     "zzz": "YAAGL NVK - ZZZ.app",
     "gi": "YAAGL NVK - Genshin Impact.app",
     "hsr": "YAAGL NVK - Honkai Star Rail.app",
+    "pp": "YAAGL NVK - Petit Planet.app",
 }
 GAME_PATHS = [
     "launcher-data/dist", "launcher-data/sidecar", "launcher-data/src/icons",

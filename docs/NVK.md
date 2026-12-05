@@ -1,6 +1,6 @@
 # YAAGL NVK
 
-Native NVIDIA Vulkan for **Zenless Zone Zero, Genshin Impact and Honkai: Star Rail**,
+Native NVIDIA Vulkan for **Zenless Zone Zero, Genshin Impact, Honkai: Star Rail and Petit Planet**,
 including global/CN launch configurations, with [HighDelay's NVIDIA driver](https://github.com/HighDelay/nvidia-macos-driver).
 
 ```text
@@ -18,7 +18,7 @@ Requires Intel macOS **15.5+ / Tahoe**, a supported NVIDIA GPU and this fork's
 matching driver **with the Wine/NVK runtime installed**.
 
 1. Install the [driver package](https://github.com/HighDelay/nvidia-macos-driver/releases) and reboot.
-2. Extract the YAAGL NVK archive. In the combined build, open `ZZZ/`, `GI/` or `HSR/`.
+2. Extract the YAAGL NVK archive. In the combined build, open `ZZZ/`, `GI/`, `HSR/` or `PP/` (Petit Planet).
 3. Open **Start YAAGL NVK.command** inside that game's folder. Keep the app and
    `launcher-data` together. The Start command passes the original location when
    macOS runs a downloaded app from a temporary, read-only location. If macOS
@@ -35,7 +35,8 @@ matching driver **with the Wine/NVK runtime installed**.
 6. **Steam Patch** and **Timeout fix** default on for **GI and ZZZ**, including
    **Apply Recommended Settings**. Existing saved choices are preserved; apply
    recommended settings to enable both in an older GI profile. Keep both off for
-   the verified **HSR** configuration.
+   the verified **HSR** configuration. **Petit Planet** defaults Steam Patch on
+   and Timeout fix off.
 
 **HSR Launch Fix (block hosts)** defaults on for both Global and CN, including
 custom first setup and Apply Recommended Settings. It temporarily blocks the
@@ -48,7 +49,7 @@ HSR's Steam Patch and Timeout fix remain off by default.
 1. Quit the installed launchers and their games. Extract the new archive into a
    separate folder.
 2. Run **Update YAAGL NVK.command** from the new archive and choose your existing
-   YAAGL NVK folder. Select the combined folder to update all three games, or a
+   YAAGL NVK folder. Select the combined folder to update every game in it, or a
    game folder to update only that game. Global and CN installations stay separate.
 3. Open the existing installation's Start command after the update finishes.
 
@@ -57,6 +58,13 @@ the existing Wine installations, `wineprefix-nvk`, other prefixes, `.storage`
 preferences, game location, account state, download progress, logs and shader
 caches in place. Saved HSR Launch Fix choices are preserved. No migration or
 second Wine download is required for an already configured installation.
+
+Petit Planet joined after the first combined packages. An installation without a
+`PP/` folder is updated as before, and the command reports that Petit Planet was
+not added: an update never creates a game's first-run settings, so copy the `PP/`
+folder from the new archive into your installation to add it. Later updates then
+keep it current. An older archive without `PP/` leaves an installed Petit Planet
+unchanged.
 
 The command uses macOS's built-in tools. It verifies the incoming program files,
 checks the game/region, refuses a running launcher or a downgrade, and stages a
@@ -104,8 +112,10 @@ The confirmed D3D11 launch configurations are:
 | ZZZ Global | On | On | RTX 2060 SUPER / Tahoe 26.7.1 |
 | HSR Global | Off | Off | RTX 2060 SUPER / Tahoe 26.7.1 |
 | GI | On | On | RTX 4060 Laptop GPU |
+| Petit Planet | On | Off | Not yet tested on NVK hardware |
 
-The ZZZ and GI packages enable both options; HSR defaults to off.
+The ZZZ and GI packages enable both options; HSR defaults to off, and Petit
+Planet enables only Steam Patch (it has no timeout fix).
 HSR uses its ordinary Jadeite route, with the required `--`
 separator before game arguments. An explicitly enabled Steam route also installs
 its helpers. **Apply Recommended Settings** preserves an already selected NVK
@@ -178,6 +188,32 @@ It does not download a separate vkd3d/NGX runtime.
 For isolated testing, `YAAGL_NVK_RUNTIME_ROOT=/absolute/provider` selects a
 validated provider; normal launches use `/Library/GPUBundles/nvmtl/wine`.
 
+### Petit Planet: Direct3D 11 and optional DLSS
+
+Petit Planet renders with Direct3D 11 only, so it has no D3D12 control: its NVK
+launch always passes `-force-d3d11`, even if an old D3D12 preference was saved.
+The DXMT/Metal route keeps upstream's behavior, including its NVIDIA extension
+for DLSS, and receives no NVK environment.
+
+**Settings → Game → DLSS support (experimental)** appears for the NVK backend and
+defaults off. It is a separate saved choice (`config_use_dlss_d3d11_nvk`) from
+ZZZ's D3D12-route DLSS and follows the driver's documented D3D11 setup: the
+helper's `install-dlss` adds the pinned NVIDIA Wine NGX pair and DXVK-NVAPI to
+the DXVK pair with backups, and the launch sets `DXVK_ENABLE_NVAPI=1`,
+`WINE_NVK_EXPERIMENTAL=dlss` and native overrides for
+`d3d11,dxgi,nvapi64,nvngx,_nvngx`, with no D3D12 DLLs. The game keeps its own
+`nvngx_dlss.dll`, and still renders through DXVK, so the DXVK overlay remains its
+HUD. Select DLSS in the game's graphics settings. Disabling the launcher option
+restores only NGX/NVAPI and the original registry value before the next launch;
+turn off DLSS in the game before doing so.
+
+It needs an RTX GPU and a provider containing NGX/NVAPI; older providers get an
+update message before the prefix is touched. **Status, from the driver's notes:**
+DLSS SR passed the driver's bounded D3D11 probe (three 320×180 → 640×360 frames,
+4,680 colour values) on RTX 2060 SUPER / Tahoe 26.7.3 with the 3.2-nvk provider.
+No D3D11 game, Petit Planet included, has been tested with DLSS yet. **Known
+issue:** a game that shuts NGX down before closing may crash on exit.
+
 ### HUD
 
 Settings → General → **DXVK / NVK HUD** toggles the overlay for this backend
@@ -242,11 +278,14 @@ release so recipients choose their own game location.
 python3 tools/nvk/package.py --game zzz --region global --output /absolute/new/YAAGL-NVK-ZZZ
 python3 tools/nvk/package.py --game gi --region global --output /absolute/new/YAAGL-NVK-GI
 python3 tools/nvk/package.py --game hsr --region global --output /absolute/new/YAAGL-NVK-HSR
+python3 tools/nvk/package.py --game pp --region global --output /absolute/new/YAAGL-NVK-PP
 python3 tools/nvk/combine.py \
   --zzz /absolute/new/YAAGL-NVK-ZZZ --gi /absolute/new/YAAGL-NVK-GI \
   --hsr /absolute/new/YAAGL-NVK-HSR --output /absolute/new/YAAGL-NVK-0.2.2
 ```
 
+Add `--pp /absolute/new/YAAGL-NVK-PP` to the combiner to include Petit Planet;
+without it the archive stays the original three-game package.
 Use `--region cn` for CN builds. The combiner verifies fresh launcher file hashes
 and excludes runtime, prefix and account state. Upstream self-updates remain
 disabled until this fork has its own update channel. Do not release used launcher
@@ -254,7 +293,7 @@ folders or raw launcher console logs, which can include local RPC credentials.
 
 ## Validation
 
-Backend tests cover all three games, provider validation, private prefixes,
+Backend tests cover all four games, provider validation, private prefixes,
 native DLL overrides and the existing DXMT/Steam/Jadeite routes. TypeScript and
 all three frontend builds are checked. Path tests cover absolute/relative data
 locations, repeat resolution and file writes. Packaged-entry tests cover normal
@@ -264,6 +303,10 @@ SUPER / Tahoe. The optional `nvk-wine-setup.spec.ts` smoke test uses the pinned
 cached vendor archive, real extraction/codesign/hash checks and a private folder;
 it checks repeat setup, tamper detection and preservation of ordinary Wine.
 Set `YAAGL_TEST_WINE_ARCHIVE` and a fresh `YAAGL_TEST_WINE_WORK` to run it.
+
+Petit Planet's D3D11 and DLSS wiring is covered by launch, Wine-environment,
+provider-preparation and updater tests that use mocked providers; it has not been
+run against a real NVIDIA GPU.
 
 These checks do not replace sustained gameplay, video/scene-transition and repeat
 launch testing. GI in-world rendering is user-confirmed as described above;
