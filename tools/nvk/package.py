@@ -11,7 +11,7 @@ import subprocess
 from update_manifest import write_manifest
 
 repo = Path(__file__).resolve().parents[2]
-version = "0.2.2"
+version = "0.3.0"
 games = {
     "zzz": {"name": "ZZZ", "channel": "nap", "icon": "ZZZ_Bang.cr.png"},
     "gi": {"name": "Genshin Impact", "channel": "hk4e", "icon": "Paimon.cr.png"},
