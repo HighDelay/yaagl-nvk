@@ -17,9 +17,8 @@ uses normal GPU checks and is not verified. D3D12/DLSS require the 2.6.4
 Wine/NVK driver provider or newer.
 
 **Petit Planet** renders with Direct3D 11 only (no D3D12 renderer) and has an
-optional, default-off experimental DLSS setting on this backend. The driver's
-D3D11 DLSS SR probe passed, but no D3D11 game, Petit Planet included, has been
-tested with DLSS on NVK hardware yet.
+optional, default-off DLSS setting on this backend. Petit Planet boots and
+DLSS works on NVK, as confirmed by the author.
 
 All launchers enable **`WINEMSYNC=1`** from Wine prefix setup through game launch.
 ZZZ at 1080p High improved from 41–50 to 60–74 FPS in the user's MSync comparison

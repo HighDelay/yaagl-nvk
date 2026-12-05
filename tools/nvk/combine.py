@@ -101,7 +101,7 @@ update. Copy that folder from the archive into your existing installation to add
 it; the update then keeps it current with the others.
 """ if petit else "")
     .replace("@PETIT_DEFAULTS@", " Petit Planet defaults Steam Patch on and Timeout fix off." if petit else "")
-    .replace("@PETIT_STATUS@", "Petit Planet is Direct3D 11 only, with an optional experimental DLSS setting\n(NVIDIA NGX / NVAPI) that follows the driver's D3D11 DLSS setup. That path passed the\ndriver's probe, but no D3D11 game, Petit Planet included, has been tested, and a game\nthat shuts NGX down before closing may crash on exit. " if petit else ""))
+    .replace("@PETIT_STATUS@", "Petit Planet is Direct3D 11 only, with an optional DLSS setting\n(NVIDIA NGX / NVAPI); boot and DLSS are confirmed by the author. " if petit else ""))
 record = {"version": next(iter(records.values()))["version"],
           "packaging_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
           "installed_provider": "/Library/GPUBundles/nvmtl/wine", "bundled_runtime": False, "games": records}

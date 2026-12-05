@@ -51,7 +51,7 @@ export default async function ({
       return (
         <Show when={nativeNVK}>
           <FormControl id="nvkD3D11DLSS">
-            <FormLabel>DLSS support (experimental)</FormLabel>
+            <FormLabel>DLSS support</FormLabel>
             <Checkbox
               checked={value()}
               size="md"

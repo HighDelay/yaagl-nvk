@@ -112,7 +112,7 @@ The confirmed D3D11 launch configurations are:
 | ZZZ Global | On | On | RTX 2060 SUPER / Tahoe 26.7.1 |
 | HSR Global | Off | Off | RTX 2060 SUPER / Tahoe 26.7.1 |
 | GI | On | On | RTX 4060 Laptop GPU |
-| Petit Planet | On | Off | Not yet tested on NVK hardware |
+| Petit Planet | On | Off | Author-confirmed (boot and DLSS) |
 
 The ZZZ and GI packages enable both options; HSR defaults to off, and Petit
 Planet enables only Steam Patch (it has no timeout fix).
@@ -195,7 +195,7 @@ launch always passes `-force-d3d11`, even if an old D3D12 preference was saved.
 The DXMT/Metal route keeps upstream's behavior, including its NVIDIA extension
 for DLSS, and receives no NVK environment.
 
-**Settings → Game → DLSS support (experimental)** appears for the NVK backend and
+**Settings → Game → DLSS support** appears for the NVK backend and
 defaults off. It is a separate saved choice (`config_use_dlss_d3d11_nvk`) from
 ZZZ's D3D12-route DLSS and follows the driver's documented D3D11 setup: the
 helper's `install-dlss` adds the pinned NVIDIA Wine NGX pair and DXVK-NVAPI to
@@ -211,8 +211,9 @@ It needs an RTX GPU and a provider containing NGX/NVAPI; older providers get an
 update message before the prefix is touched. **Status, from the driver's notes:**
 DLSS SR passed the driver's bounded D3D11 probe (three 320×180 → 640×360 frames,
 4,680 colour values) on RTX 2060 SUPER / Tahoe 26.7.3 with the 3.2-nvk provider.
-No D3D11 game, Petit Planet included, has been tested with DLSS yet. **Known
-issue:** a game that shuts NGX down before closing may crash on exit.
+The author then confirmed Petit Planet booting and DLSS working. The driver
+notes one **known issue**: a game that shuts NGX down before closing may crash
+on exit.
 
 ### HUD
 
@@ -305,8 +306,8 @@ it checks repeat setup, tamper detection and preservation of ordinary Wine.
 Set `YAAGL_TEST_WINE_ARCHIVE` and a fresh `YAAGL_TEST_WINE_WORK` to run it.
 
 Petit Planet's D3D11 and DLSS wiring is covered by launch, Wine-environment,
-provider-preparation and updater tests that use mocked providers; it has not been
-run against a real NVIDIA GPU.
+provider-preparation and updater tests that use mocked providers. The author
+confirmed Petit Planet booting and DLSS on real hardware.
 
 These checks do not replace sustained gameplay, video/scene-transition and repeat
 launch testing. GI in-world rendering is user-confirmed as described above;
