@@ -22,6 +22,7 @@ import {
   prepareNVKGame,
 } from "./nvk";
 const installed = INSTALLED_NVK_ROOT;
+const X64 = { architecture: "x86_64", minimumMacOSVersion: "15.0.0" } as const;
 let manifest: {
   schema_version: number;
   kind: string;
@@ -68,7 +69,10 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
     manifest.vkd3d = { version: "3.1", source_revision: "upstream" };
     await expect(
       prepareNVKGame(
-        { prefix: "/prefix", attributes: { renderBackend: "dxvk-nvk" } },
+        {
+          prefix: "/prefix",
+          attributes: { ...X64, renderBackend: "dxvk-nvk" },
+        },
         "/game",
         { d3d12: true, dlss: true }
       )
@@ -86,7 +90,7 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
     manifest.dlss = { nvapi_version: "0.9.2", ngx_version: "610.57.04" };
     const wine = {
       prefix: "/prefix",
-      attributes: { renderBackend: "dxvk-nvk" as const },
+      attributes: { ...X64, renderBackend: "dxvk-nvk" as const },
     };
     await prepareNVKGame(wine, "/game", { d3d12: true, dlss: true });
     expect(exec).toHaveBeenCalledWith(
@@ -126,7 +130,10 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
     ]);
     await expect(
       prepareNVKGame(
-        { prefix: "/prefix", attributes: { renderBackend: "dxvk-nvk" } },
+        {
+          prefix: "/prefix",
+          attributes: { ...X64, renderBackend: "dxvk-nvk" },
+        },
         "/game",
         { d3d12: true, dlss: true }
       )
@@ -136,7 +143,7 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
       { entry: "nvngx_dlssg.dll", type: "FILE" },
     ]);
     await prepareNVKGame(
-      { prefix: "/prefix", attributes: { renderBackend: "dxvk-nvk" } },
+      { prefix: "/prefix", attributes: { ...X64, renderBackend: "dxvk-nvk" } },
       "/game",
       { d3d12: true, dlss: true }
     );
@@ -184,7 +191,7 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
   it("installs the driver's matched pair using the driver's rollback helper", async () => {
     const wine = {
       prefix: "/prefix-nvk",
-      attributes: { nvkRuntimeRoot: installed },
+      attributes: { ...X64, nvkRuntimeRoot: installed },
     };
     await prepareNVKPrefix(wine);
     expect(exec).toHaveBeenCalledWith(
@@ -194,7 +201,7 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
   });
   it("rejects a D3D12 launch on an old provider before changing prefix DLLs", async () => {
     await expect(
-      prepareNVKPrefix({ prefix: "/prefix", attributes: {} }, true)
+      prepareNVKPrefix({ prefix: "/prefix", attributes: { ...X64 } }, true)
     ).rejects.toThrow("containing vkd3d-proton");
     expect(
       vi
@@ -205,7 +212,7 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
   it("installs the D3D12 pair only when requested and available", async () => {
     manifest.vkd3d = { version: "3.1", source_revision: "upstream" };
     const runtime = await prepareNVKPrefix(
-      { prefix: "/prefix", attributes: {} },
+      { prefix: "/prefix", attributes: { ...X64 } },
       true
     );
     expect(runtime.supportsD3d12).toBe(true);
@@ -221,7 +228,10 @@ describe("driver-owned NVK/DXVK and downloaded Wine selection", () => {
     ]);
     await expect(
       prepareNVKGame(
-        { prefix: "/prefix", attributes: { renderBackend: "dxvk-nvk" } },
+        {
+          prefix: "/prefix",
+          attributes: { ...X64, renderBackend: "dxvk-nvk" },
+        },
         "/game",
         { d3d12: true }
       )

@@ -38,6 +38,10 @@ export async function applyRecommendedSettings(
     await setKey("config_block_net", "false");
   }
 
+  if (channelClient.startsWith("hyg")) {
+    await setKey("config_steam_patch", "true");
+  }
+
   if (channelClient.startsWith("hkrpg")) {
     await setKey("config_block_net", "true");
   }

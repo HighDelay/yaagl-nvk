@@ -30,6 +30,8 @@ import { createWine } from "./wine";
 import { exec, exec2, env as hostEnvironment } from "@utils";
 import { recordNVKLaunch } from "./nvk";
 
+const X64 = { architecture: "x86_64", minimumMacOSVersion: "15.0.0" } as const;
+
 describe("actual Wine factory dispatch", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -43,7 +45,7 @@ describe("actual Wine factory dispatch", () => {
         id: "nvk",
         displayName: "NVK",
         remoteUrl: "local://nvk-runtime",
-        attributes: { renderBackend: "dxvk-nvk" },
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
       },
     });
     await wine.exec("wineboot", ["-u"]);
@@ -99,7 +101,7 @@ describe("actual Wine factory dispatch", () => {
         id: "dxmt",
         displayName: "DXMT",
         remoteUrl: "test",
-        attributes: { renderBackend: "dxmt" },
+        attributes: { ...X64, renderBackend: "dxmt" },
       },
     });
     await wine.setProps({ retina: false, leftCmd: false, dxvkHud: false });
@@ -124,7 +126,7 @@ describe("actual Wine factory dispatch", () => {
         id: "nvk",
         displayName: "NVK",
         remoteUrl: "local://nvk-runtime",
-        attributes: { renderBackend: "dxvk-nvk" },
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
       },
     });
     await wine.setProps({ retina: false, leftCmd: false, useNVKD3D12: true });
@@ -154,7 +156,7 @@ describe("actual Wine factory dispatch", () => {
         id: "nvk",
         displayName: "NVK",
         remoteUrl: "local://nvk-runtime",
-        attributes: { renderBackend: "dxvk-nvk" },
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
       },
     });
     await wine.setProps({
@@ -200,7 +202,7 @@ describe("actual Wine factory dispatch", () => {
         id: "nvk",
         displayName: "NVK",
         remoteUrl: "local://nvk-runtime",
-        attributes: { renderBackend: "dxvk-nvk" },
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
       },
     });
     await wine.exec2("game.exe", []);
@@ -220,7 +222,7 @@ describe("actual Wine factory dispatch", () => {
         id: "nvk",
         displayName: "NVK",
         remoteUrl: "local://nvk-runtime",
-        attributes: { renderBackend: "dxvk-nvk" },
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
       },
     });
     await wine.setProps({ retina: false, leftCmd: false, dxvkHud: false });

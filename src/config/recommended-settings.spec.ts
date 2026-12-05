@@ -84,4 +84,17 @@ describe("recommended Wine and launch settings", () => {
     expect(storage.get("wine_update_url")).toBe(RECOMMENDED_WINE_URL);
     expect(storage.get("config_steam_patch")).toBe("true");
   });
+
+  for (const channel of ["hygos", "hygcn"]) {
+    it(`${channel}: the ordinary-Wine recommendation enables only the Steam helper`, async () => {
+      storage.set("wine_tag", "9.9-dxmt");
+      expect(await applyRecommendedSettings(channel)).toBe(
+        RECOMMENDED_WINE_TAG
+      );
+      expect(storage.get("wine_update_tag")).toBe(RECOMMENDED_WINE_TAG);
+      expect(storage.get("config_steam_patch")).toBe("true");
+      expect(storage.has("config_timeout_fix")).toBe(false);
+      expect(storage.has("config_block_net")).toBe(false);
+    });
+  }
 });
