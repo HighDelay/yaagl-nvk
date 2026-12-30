@@ -10,6 +10,8 @@ vi.mock("@utils", () => ({
     "/Volumes/Games/launcher/" + value.replace(/^\.\//, ""),
   generateRandomString: () => "TESTING",
   log: vi.fn(),
+  build: (segments: string[], env?: Record<string, string>) =>
+    JSON.stringify({ segments, env }),
   writeFile: vi.fn(),
   env: vi.fn(async () => ""),
 }));
@@ -27,7 +29,7 @@ vi.mock("./nvk", () => ({
 }));
 
 import { createWine } from "./wine";
-import { exec, exec2, env as hostEnvironment } from "@utils";
+import { exec, exec2, env as hostEnvironment, writeFile } from "@utils";
 import { loadNVKRuntime, recordNVKLaunch } from "./nvk";
 
 const X64 = { architecture: "x86_64", minimumMacOSVersion: "15.0.0" } as const;
@@ -356,5 +358,75 @@ describe("actual Wine factory dispatch", () => {
     expect(vi.mocked(exec2).mock.calls[0][1]).toMatchObject({
       DXVK_HUD: "fps,scale=2",
     });
+  });
+
+  it("ignores CrossArch on NVK and writes the emulator key only for CrossArch-capable runtimes", async () => {
+    const nvkWine = await createWine({
+      prefix: "/prefix",
+      distro: {
+        id: "nvk",
+        displayName: "NVK",
+        remoteUrl: "local://nvk-runtime",
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
+      },
+    });
+    await nvkWine.setProps({
+      retina: false,
+      leftCmd: false,
+      useCrossarch: true,
+    });
+    expect(vi.mocked(writeFile).mock.calls[0][1]).not.toContain("Wow64\\amd64");
+
+    vi.mocked(writeFile).mockClear();
+    const armWine = await createWine({
+      prefix: "/prefix",
+      distro: {
+        id: "wine-12-arm64",
+        displayName: "Wine 12 ARM64",
+        remoteUrl: "test",
+        attributes: {
+          architecture: "arm64",
+          minimumMacOSVersion: "26.4.0",
+          renderBackend: "dxmt",
+          supportsCrossarch: true,
+        },
+      },
+    });
+    await armWine.setProps({
+      retina: false,
+      leftCmd: false,
+      useCrossarch: true,
+    });
+    expect(vi.mocked(writeFile).mock.calls[0][1]).toContain(
+      "libcrossarchitecture.dll"
+    );
+
+    vi.mocked(writeFile).mockClear();
+    await armWine.setProps({
+      retina: false,
+      leftCmd: false,
+      useCrossarch: false,
+    });
+    expect(vi.mocked(writeFile).mock.calls[0][1]).toContain("xtajit64.dll");
+  });
+
+  it("keeps WINEMSYNC=1 when opening a Wine terminal while the game is running", async () => {
+    const wine = await createWine({
+      prefix: "/Volumes/Games/launcher/wineprefix",
+      distro: {
+        id: "nvk",
+        displayName: "NVK",
+        remoteUrl: "local://nvk-runtime",
+        attributes: { ...X64, renderBackend: "dxvk-nvk" },
+      },
+    });
+    vi.mocked(exec2).mockClear();
+    await wine.openCmdWindow({
+      gameDir: "/Volumes/Games/game",
+      useActiveSyncEnv: true,
+    });
+    expect(vi.mocked(exec2).mock.calls[0][0].join(" ")).toContain(
+      '\\"WINEMSYNC\\":\\"1\\"'
+    );
   });
 });

@@ -5,14 +5,17 @@ import {
   createIcon,
   IconButton,
   Button,
+  ButtonGroup,
   Divider,
   FormControl,
   FormLabel,
   Heading,
   HStack,
+  Modal,
   ModalBody,
   ModalCloseButton,
   ModalContent,
+  ModalOverlay,
   Select,
   SelectContent,
   SelectIcon,
@@ -33,8 +36,12 @@ import {
   useColorMode,
 } from "@hope-ui/solid";
 import { CURRENT_YAAGL_VERSION, YAAGL_ADVANCED_ENABLE } from "../constants";
+import type { Aria2 } from "@aria2";
 import { Locale } from "../locale";
 import { getWineDistributions, Wine, WineDistribution } from "../wine";
+import { CROSSARCH_TOOLKIT_VERSION } from "../wine/crossarch";
+import { loadD3DMetalLicense } from "../wine/d3dmetal";
+import { D3DMetalLicense } from "../wine/d3dmetal-license";
 import { Config } from "./config-def";
 import { createMetalHUDConfig } from "./metal-hud";
 import { createDXVKHUDConfig } from "./dxvk-hud";
@@ -44,10 +51,21 @@ import { createLeftCmdConfig } from "./left-cmd";
 import { createGameControllerFixConfig } from "./game-controller-fix";
 import { createWineDistroConfig } from "./wine-distribution";
 import { createD3D12 } from "./d3d12";
+import { createCrossarch } from "./crossarch";
 import { createMaxFrameRateConfig } from "./max-framerate";
 import createLocaleConfig from "./ui-locale";
 import createFPSUnlock from "./fps-unlock";
-import { exec2, exit, getKeyOrDefault, resolve, setKey } from "../utils";
+import {
+  copyFilesToClipboard,
+  exec2,
+  exit,
+  fileOrDirExists,
+  getKeyOrDefault,
+  readDir,
+  resolve,
+  setKey,
+} from "../utils";
+import { join } from "path-browserify";
 import { createSignal, For, JSXElement, Show } from "solid-js";
 import createReShade from "./reshade";
 import { createProxyEnabledConfig } from "@config/proxy-enabled";
@@ -62,9 +80,17 @@ import { createEnableHDRConfig } from "../clients/mhy/hk4e/config/enable-hdr";
 import createResolution from "../clients/mhy/hk4e/config/resolution";
 import createTimeoutFix from "../clients/mhy/hk4e/config/timeout-fix";
 
-import { applyRecommendedSettings } from "./recommended-settings";
+import {
+  applyRecommendedSettings,
+  getRecommendedWineDistribution,
+  recommendedUsesCrossarch,
+} from "./recommended-settings";
+import { NVK_RUNTIME_ID } from "../wine/nvk-contract";
 export {
   applyRecommendedSettings,
+  getRecommendedWineDistribution,
+  recommendedUsesCrossarch,
+  RECOMMENDED_ARM64_WINE_TAG,
   RECOMMENDED_WINE_TAG,
   RECOMMENDED_WINE_URL,
 } from "./recommended-settings";
@@ -108,6 +134,7 @@ const IconMoon = createIcon({
 });
 
 export async function createConfiguration({
+  aria2,
   wine,
   locale,
   gameInstallDir,
@@ -116,6 +143,7 @@ export async function createConfiguration({
   sophon,
   onCheckUpdate,
 }: {
+  aria2: Aria2;
   wine: Wine;
   locale: Locale;
   gameInstallDir: () => string;
@@ -133,6 +161,12 @@ export async function createConfiguration({
     config,
   });
   const [D3D12] = await createD3D12({ locale, config, wine });
+  const [CA] = await createCrossarch({
+    aria2,
+    locale,
+    config,
+    supported: () => wine.attributes.supportsCrossarch === true,
+  });
   const [MFR] = await createMaxFrameRateConfig({ locale, config });
   const [MH] = await createMetalHUDConfig({ locale, config });
   const [DH] = await createDXVKHUDConfig({ locale, config });
@@ -189,8 +223,32 @@ export async function createConfiguration({
   return {
     UI: function (props: {
       onClose: (action: "check-integrity" | "close") => void;
+      gameRunning?: boolean;
+      programBusy?: boolean;
     }) {
       const { colorMode, toggleColorMode } = useColorMode();
+      const [recommendedLicenseOpen, setRecommendedLicenseOpen] =
+        createSignal(false);
+      let pendingRecommendedDistro: WineDistribution | undefined;
+
+      async function finishApplyingRecommended(
+        wineDistro: WineDistribution | undefined,
+        enableCrossarch: boolean
+      ) {
+        await applyRecommendedSettings({
+          wineDistro,
+          preferredWineTag:
+            wine.attributes.renderBackend === "dxvk-nvk"
+              ? NVK_RUNTIME_ID
+              : undefined,
+          enableCrossarch,
+        });
+        notificationService.show({
+          status: "success",
+          title: locale.get("SETTING_RECOMMENDED_SETTINGS_APPLIED"),
+          description: locale.get("SETTING_RECOMMENDED_SETTINGS_APPLIED_DESC"),
+        });
+      }
 
       const cardStyle = {
         bg: "$neutral2",
@@ -252,7 +310,7 @@ export async function createConfiguration({
           borderColor="$neutral5"
           bg="$neutral2"
           p="$6"
-          pt="$14"
+          pt={props.gameRunning ? "$6" : "$14"}
           overflowY="auto"
         >
           <VStack spacing="$2" alignItems="stretch">
@@ -262,22 +320,32 @@ export async function createConfiguration({
 
             <Button
               {...actionBtnStyle}
+              disabled={props.programBusy}
               onClick={() => props.onClose("check-integrity")}
             >
               {locale.get("SETTING_CHECK_INTEGRITY")}
             </Button>
             <Button
               {...actionBtnStyle}
+              disabled={props.programBusy}
               onClick={async () => {
-                await applyRecommendedSettings();
-
-                notificationService.show({
-                  status: "success",
-                  title: locale.get("SETTING_RECOMMENDED_SETTINGS_APPLIED"),
-                  description: locale.get(
-                    "SETTING_RECOMMENDED_SETTINGS_APPLIED_DESC"
-                  ),
+                const recommendedDistro = await getRecommendedWineDistribution({
+                  preferredWineTag:
+                    wine.attributes.renderBackend === "dxvk-nvk"
+                      ? NVK_RUNTIME_ID
+                      : undefined,
                 });
+                const needsCrossarch =
+                  recommendedUsesCrossarch(recommendedDistro);
+                if (needsCrossarch && !config.useCrossarch) {
+                  pendingRecommendedDistro = recommendedDistro;
+                  setRecommendedLicenseOpen(true);
+                  return;
+                }
+                await finishApplyingRecommended(
+                  recommendedDistro,
+                  needsCrossarch
+                );
               }}
             >
               {locale.get("SETTING_APPLY_RECOMMENDED_SETTINGS")}
@@ -287,7 +355,12 @@ export async function createConfiguration({
 
             <Button
               {...actionBtnStyle}
-              onClick={() => wine.openCmdWindow({ gameDir: gameInstallDir() })}
+              onClick={() =>
+                wine.openCmdWindow({
+                  gameDir: gameInstallDir(),
+                  useActiveSyncEnv: props.gameRunning,
+                })
+              }
             >
               {locale.get("SETTING_OPEN_CMD")}
             </Button>
@@ -307,10 +380,127 @@ export async function createConfiguration({
             >
               {locale.get("SETTING_OPEN_YAAGL_DIR")}
             </Button>
+            <HStack spacing="$2" w="100%" alignItems="center" pl="$3" pr="$1">
+              <Text
+                fontSize="$sm"
+                fontWeight={500}
+                color="$neutral11"
+                flex={1}
+                userSelect="none"
+              >
+                {locale.get("SETTING_COPY_LOGS")}
+              </Text>
+              <ButtonGroup size="xs" attached variant="subtle">
+                <Button
+                  bg="$neutral4"
+                  _hover={{ bg: "$neutral5" }}
+                  onClick={async () => {
+                    try {
+                      const neutralinoLog = resolve("./neutralinojs.log");
+                      if (!(await fileOrDirExists(neutralinoLog))) {
+                        notificationService.show({
+                          status: "warning",
+                          title: locale.get("SETTING_COPY_LOGS_EMPTY"),
+                          description: "",
+                        });
+                        return;
+                      }
+                      await copyFilesToClipboard([neutralinoLog]);
+                      notificationService.show({
+                        status: "success",
+                        title: locale.get("SETTING_COPY_LOGS_SUCCESS"),
+                        description: locale.format(
+                          "SETTING_COPY_LOGS_SUCCESS_DESC",
+                          ["neutralinojs.log"]
+                        ),
+                      });
+                    } catch (error) {
+                      notificationService.show({
+                        status: "danger",
+                        title: locale.get("SETTING_COPY_LOGS_FAILED"),
+                        description: String(error),
+                      });
+                    }
+                  }}
+                >
+                  {locale.get("SETTING_COPY_LOGS_LAUNCHER")}
+                </Button>
+                <Button
+                  bg="$neutral4"
+                  _hover={{ bg: "$neutral5" }}
+                  onClick={async () => {
+                    try {
+                      const logsDir = resolve("./logs");
+                      let latestGameLog: string | undefined;
+                      try {
+                        const entries = (await readDir(logsDir)).filter(
+                          e => e.type === "FILE" && e.entry.endsWith(".log")
+                        );
+                        const gameLogs = entries
+                          .map(e => ({
+                            name: e.entry,
+                            match: /^game_(\d+)\.log$/.exec(e.entry),
+                          }))
+                          .filter(
+                            (
+                              x
+                            ): x is {
+                              name: string;
+                              match: RegExpExecArray;
+                            } => x.match !== null
+                          )
+                          .sort(
+                            (a, b) => Number(b.match[1]) - Number(a.match[1])
+                          );
+                        latestGameLog =
+                          gameLogs[0]?.name ??
+                          entries
+                            .map(e => e.entry)
+                            .sort()
+                            .reverse()[0];
+                      } catch {
+                        // logs directory may not exist yet
+                      }
+                      if (!latestGameLog) {
+                        notificationService.show({
+                          status: "warning",
+                          title: locale.get("SETTING_COPY_LOGS_EMPTY"),
+                          description: "",
+                        });
+                        return;
+                      }
+                      await copyFilesToClipboard([
+                        join(logsDir, latestGameLog),
+                      ]);
+                      notificationService.show({
+                        status: "success",
+                        title: locale.get("SETTING_COPY_LOGS_SUCCESS"),
+                        description: locale.format(
+                          "SETTING_COPY_LOGS_SUCCESS_DESC",
+                          [latestGameLog]
+                        ),
+                      });
+                    } catch (error) {
+                      notificationService.show({
+                        status: "danger",
+                        title: locale.get("SETTING_COPY_LOGS_FAILED"),
+                        description: String(error),
+                      });
+                    }
+                  }}
+                >
+                  {locale.get("SETTING_COPY_LOGS_GAME")}
+                </Button>
+              </ButtonGroup>
+            </HStack>
 
             <Divider my="$4" />
 
-            <Button {...actionBtnStyle} onClick={onCheckUpdate}>
+            <Button
+              {...actionBtnStyle}
+              disabled={props.programBusy}
+              onClick={onCheckUpdate}
+            >
               {locale.get("SETTING_CHECK_UPDATE")}
             </Button>
 
@@ -318,6 +508,7 @@ export async function createConfiguration({
 
             <Button
               {...dangerBtnStyle}
+              disabled={props.programBusy}
               onClick={async () => {
                 const confirm = await Neutralino.os.showMessageBox(
                   locale.get("SETTING_UNINSTALL_YAAGL"),
@@ -355,273 +546,336 @@ export async function createConfiguration({
       );
 
       return (
-        <ModalContent
-          height={650}
-          width={1000}
-          maxWidth={1000}
-          borderRadius={12}
-          overflow="hidden"
-          bg="$neutral1"
-        >
-          <ModalCloseButton zIndex={10} top="$4" right="$4" />
-          <ModalBody p={0} h="100%">
-            <HStack spacing={0} h="100%" alignItems="flex-start">
-              {/* Left Side: Settings Content */}
-              <Tabs orientation="vertical" h="100%" variant="pills" flex={1}>
-                <TabList {...sidebarStyle}>
-                  <Text
-                    px="$4"
-                    py="$2"
-                    mb="$2"
-                    fontSize="$md"
-                    fontWeight={600}
-                    color="$neutral12"
+        <>
+          <ModalContent
+            height={650}
+            width={1000}
+            maxWidth={1000}
+            borderRadius={12}
+            overflow="hidden"
+            bg="$neutral1"
+          >
+            <ModalCloseButton zIndex={10} top="$4" right="$4" />
+            <ModalBody p={0} h="100%">
+              <VStack spacing={0} h="100%" alignItems="stretch">
+                <Show when={props.gameRunning}>
+                  <Alert
+                    status="warning"
+                    variant="subtle"
+                    borderRadius={0}
+                    pr="$14"
+                    flexShrink={0}
                   >
-                    {locale.get("SETTING")}
-                  </Text>
+                    <AlertIcon mr="$2_5" />
+                    <Text fontSize="$sm">
+                      {locale.get("SETTING_GAME_RUNNING_NOTICE")}
+                    </Text>
+                  </Alert>
+                </Show>
+                <HStack spacing={0} flex={1} minH={0} alignItems="flex-start">
+                  {/* Left Side: Settings Content */}
+                  <Tabs
+                    orientation="vertical"
+                    h="100%"
+                    variant="pills"
+                    flex={1}
+                  >
+                    <TabList {...sidebarStyle}>
+                      <Text
+                        px="$4"
+                        py="$2"
+                        mb="$2"
+                        fontSize="$md"
+                        fontWeight={600}
+                        color="$neutral12"
+                      >
+                        {locale.get("SETTING")}
+                      </Text>
 
-                  <Tab {...tabStyle}>{locale.get("SETTING_GENERAL")}</Tab>
-                  <Tab {...tabStyle}>{locale.get("SETTING_GAME")}</Tab>
-                  <Tab {...tabStyle}>Wine</Tab>
-                  <Show when={sophon}>
-                    <Tab {...tabStyle}>Downloader</Tab>
-                  </Show>
-                  <Show when={advanceSetting()}>
-                    <Tab {...tabStyle}>{locale.get("SETTING_ADVANCED")}</Tab>
-                  </Show>
-                  <Tab {...tabStyle}>{locale.get("SETTING_LICENSES")}</Tab>
+                      <Tab {...tabStyle}>{locale.get("SETTING_GENERAL")}</Tab>
+                      <Tab {...tabStyle}>{locale.get("SETTING_GAME")}</Tab>
+                      <Tab {...tabStyle}>Wine</Tab>
+                      <Show when={sophon}>
+                        <Tab {...tabStyle}>Downloader</Tab>
+                      </Show>
+                      <Show when={advanceSetting()}>
+                        <Tab {...tabStyle}>
+                          {locale.get("SETTING_ADVANCED")}
+                        </Tab>
+                      </Show>
+                      <Tab {...tabStyle}>{locale.get("SETTING_LICENSES")}</Tab>
 
-                  <Box mt="auto" pt="$4" pl="$2" pb="$2">
-                    <IconButton
-                      variant="subtle"
-                      colorScheme="neutral"
-                      aria-label="Toggle Color Mode"
-                      onClick={() => {
-                        const nextColorMode =
-                          colorMode() === "light" ? "dark" : "light";
-                        setKey("color_mode", nextColorMode);
-                        toggleColorMode();
-                      }}
-                      icon={
-                        colorMode() === "light" ? <IconMoon /> : <IconSun />
-                      }
-                      size="md"
-                      borderRadius="$full"
-                    />
-                  </Box>
-                </TabList>
+                      <Box mt="auto" pt="$4" pl="$2" pb="$2">
+                        <IconButton
+                          variant="subtle"
+                          colorScheme="neutral"
+                          aria-label="Toggle Color Mode"
+                          onClick={() => {
+                            const nextColorMode =
+                              colorMode() === "light" ? "dark" : "light";
+                            setKey("color_mode", nextColorMode);
+                            toggleColorMode();
+                          }}
+                          icon={
+                            colorMode() === "light" ? <IconMoon /> : <IconSun />
+                          }
+                          size="md"
+                          borderRadius="$full"
+                        />
+                      </Box>
+                    </TabList>
 
-                {/* General Tab */}
-                <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
-                  <HStack spacing={0} h="100%" alignItems="flex-start">
-                    <Box flex={1} h="100%" overflowY="auto" p="$8">
-                      <VStack spacing="$6" alignItems="stretch" maxW="650px">
-                        <Box {...cardStyle}>
-                          <VStack spacing="$4" alignItems="stretch">
-                            <GID />
+                    {/* General Tab */}
+                    <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
+                      <HStack spacing={0} h="100%" alignItems="flex-start">
+                        <Box flex={1} h="100%" overflowY="auto" p="$8">
+                          <VStack
+                            spacing="$6"
+                            alignItems="stretch"
+                            maxW="650px"
+                          >
+                            <Box {...cardStyle}>
+                              <VStack spacing="$4" alignItems="stretch">
+                                <GID />
+                              </VStack>
+                            </Box>
+                            <Box {...cardStyle}>
+                              <VStack spacing="$4" alignItems="stretch">
+                                <Show
+                                  when={
+                                    wine.attributes.renderBackend === "dxvk-nvk"
+                                  }
+                                  fallback={<MH />}
+                                >
+                                  <DH />
+                                </Show>
+                                <Divider />
+                                <R />
+                                <Divider />
+                                <LC />
+                                <Divider />
+                                <GCF />
+                              </VStack>
+                            </Box>
+                            <Box {...cardStyle}>
+                              <VStack spacing="$4" alignItems="stretch">
+                                <PRE />
+                                <PRH />
+                                <Text
+                                  userSelect="none"
+                                  size="xs"
+                                  color="$neutral10"
+                                >
+                                  {locale.get("SETTING_PROXY_DESC")}
+                                </Text>
+                              </VStack>
+                            </Box>
+                            <Box {...cardStyle}>
+                              <VStack spacing="$4" alignItems="stretch">
+                                <UL />
+                                <FormControl>
+                                  <FormLabel>
+                                    {locale.get("SETTING_YAAGL_VERSION")}
+                                  </FormLabel>
+                                  <Text
+                                    userSelect="none"
+                                    onClick={onClickVersion}
+                                    cursor="pointer"
+                                    color="$neutral11"
+                                    _hover={{ color: "$neutral12" }}
+                                  >
+                                    {CURRENT_YAAGL_VERSION}
+                                  </Text>
+                                </FormControl>
+                              </VStack>
+                            </Box>
                           </VStack>
                         </Box>
-                        <Box {...cardStyle}>
-                          <VStack spacing="$4" alignItems="stretch">
-                            <Show
-                              when={
-                                wine.attributes.renderBackend === "dxvk-nvk"
-                              }
-                              fallback={<MH />}
+                        <QuickActionsPanel />
+                      </HStack>
+                    </TabPanel>
+
+                    {/* Game Tab */}
+                    <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
+                      <HStack spacing={0} h="100%" alignItems="flex-start">
+                        <Box flex={1} h="100%" overflowY="auto" p="$8">
+                          <Box {...cardStyle} maxW="650px">
+                            <VStack spacing="$4" alignItems="stretch">
+                              <ChannelClientConfig />
+                              <MFR />
+                              <Show when={supportsD3d12}>
+                                <Divider />
+                                <D3D12 />
+                              </Show>
+                            </VStack>
+                          </Box>
+                        </Box>
+                        <QuickActionsPanel />
+                      </HStack>
+                    </TabPanel>
+
+                    {/* Wine Tab */}
+                    <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
+                      <HStack spacing={0} h="100%" alignItems="flex-start">
+                        <Box flex={1} h="100%" overflowY="auto" p="$8">
+                          <Box {...cardStyle} maxW="650px">
+                            <VStack spacing="$4" alignItems="stretch">
+                              <WD disabled={props.programBusy} />
+                              <Divider />
+                              <CA />
+                            </VStack>
+                          </Box>
+                        </Box>
+                        <QuickActionsPanel />
+                      </HStack>
+                    </TabPanel>
+
+                    <Show when={sophon}>
+                      {game => (
+                        <TabPanel
+                          flex={1}
+                          p="$8"
+                          h="100%"
+                          overflowY="auto"
+                          bg="$neutral1"
+                        >
+                          <Box {...cardStyle} maxW="650px">
+                            <SophonSettingsPanel game={game()} />
+                          </Box>
+                        </TabPanel>
+                      )}
+                    </Show>
+
+                    {/* Advanced Tab */}
+                    <Show when={advanceSetting()}>
+                      <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
+                        <HStack spacing={0} h="100%" alignItems="flex-start">
+                          <Box flex={1} h="100%" overflowY="auto" p="$8">
+                            <VStack
+                              spacing="$6"
+                              alignItems="stretch"
+                              maxW="650px"
                             >
-                              <DH />
-                            </Show>
-                            <Divider />
-                            <R />
-                            <Divider />
-                            <LC />
-                            <Divider />
-                            <GCF />
-                          </VStack>
-                        </Box>
-                        <Box {...cardStyle}>
-                          <VStack spacing="$4" alignItems="stretch">
-                            <PRE />
-                            <PRH />
-                            <Text
-                              userSelect="none"
-                              size="xs"
-                              color="$neutral10"
-                            >
-                              {locale.get("SETTING_PROXY_DESC")}
-                            </Text>
-                          </VStack>
-                        </Box>
-                        <Box {...cardStyle}>
-                          <VStack spacing="$4" alignItems="stretch">
-                            <UL />
-                            <FormControl>
-                              <FormLabel>
-                                {locale.get("SETTING_YAAGL_VERSION")}
-                              </FormLabel>
-                              <Text
-                                userSelect="none"
-                                onClick={onClickVersion}
-                                cursor="pointer"
-                                color="$neutral11"
-                                _hover={{ color: "$neutral12" }}
+                              <Alert
+                                status="warning"
+                                variant="left-accent"
+                                borderRadius="$lg"
                               >
-                                {CURRENT_YAAGL_VERSION}
-                              </Text>
-                            </FormControl>
-                          </VStack>
-                        </Box>
-                      </VStack>
-                    </Box>
-                    <QuickActionsPanel />
-                  </HStack>
-                </TabPanel>
+                                <AlertIcon mr="$2_5" />
+                                {locale.get("SETTING_ADVANCED_ALERT")}
+                              </Alert>
+                              <Box {...cardStyle}>
+                                <VStack spacing="$4" alignItems="stretch">
+                                  <FO />
+                                  <Divider />
+                                  <RS />
+                                </VStack>
+                              </Box>
+                            </VStack>
+                          </Box>
+                          <QuickActionsPanel />
+                        </HStack>
+                      </TabPanel>
+                    </Show>
 
-                {/* Game Tab */}
-                <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
-                  <HStack spacing={0} h="100%" alignItems="flex-start">
-                    <Box flex={1} h="100%" overflowY="auto" p="$8">
-                      <Box {...cardStyle} maxW="650px">
-                        <VStack spacing="$4" alignItems="stretch">
-                          <ChannelClientConfig />
-                          <MFR />
-                          <Show when={supportsD3d12}>
-                            <Divider />
-                            <D3D12 />
-                          </Show>
-                        </VStack>
-                      </Box>
-                    </Box>
-                    <QuickActionsPanel />
-                  </HStack>
-                </TabPanel>
-
-                {/* Wine Tab */}
-                <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
-                  <HStack spacing={0} h="100%" alignItems="flex-start">
-                    <Box flex={1} h="100%" overflowY="auto" p="$8">
-                      <Box {...cardStyle} maxW="650px">
-                        <VStack spacing="$4" alignItems="stretch">
-                          <WD />
-                        </VStack>
-                      </Box>
-                    </Box>
-                    <QuickActionsPanel />
-                  </HStack>
-                </TabPanel>
-
-                <Show when={sophon}>
-                  {game => (
+                    {/* Licenses Tab - NO QUICK ACTIONS! */}
                     <TabPanel
                       flex={1}
                       p="$8"
+                      pt={props.gameRunning ? "$8" : "$14"}
                       h="100%"
                       overflowY="auto"
                       bg="$neutral1"
                     >
-                      <Box {...cardStyle} maxW="650px">
-                        <SophonSettingsPanel game={game()} />
-                      </Box>
-                    </TabPanel>
-                  )}
-                </Show>
-
-                {/* Advanced Tab */}
-                <Show when={advanceSetting()}>
-                  <TabPanel flex={1} p={0} h="100%" bg="$neutral1">
-                    <HStack spacing={0} h="100%" alignItems="flex-start">
-                      <Box flex={1} h="100%" overflowY="auto" p="$8">
-                        <VStack spacing="$6" alignItems="stretch" maxW="650px">
-                          <Alert
-                            status="warning"
-                            variant="left-accent"
-                            borderRadius="$lg"
-                          >
-                            <AlertIcon mr="$2_5" />
-                            {locale.get("SETTING_ADVANCED_ALERT")}
-                          </Alert>
-                          <Box {...cardStyle}>
-                            <VStack spacing="$4" alignItems="stretch">
-                              <FO />
-                              <Divider />
-                              <RS />
-                            </VStack>
-                          </Box>
+                      <Box {...cardStyle}>
+                        <VStack spacing="$4" alignItems="stretch">
+                          <Heading level="3" size="base">
+                            Copyright Notice: steam.exe and lsteamclient.dll (in
+                            the sidecar folder)
+                          </Heading>
+                          <Text fontSize="$sm" color="$neutral11">
+                            Copyright (c) 2015, 2019, 2020, 2021, 2022 Valve
+                            Corporation
+                          </Text>
+                          <Text fontSize="$sm" color="$neutral11">
+                            All rights reserved.
+                          </Text>
+                          <Text fontSize="$sm" color="$neutral11">
+                            Redistribution and use in source and binary forms,
+                            with or without modification, are permitted provided
+                            that the following conditions are met:
+                          </Text>
+                          <Text fontSize="$sm" color="$neutral11">
+                            1. Redistributions of source code must retain the
+                            above copyright notice, this list of conditions and
+                            the following disclaimer.
+                          </Text>
+                          <Text fontSize="$sm" color="$neutral11">
+                            2. Redistributions in binary form must reproduce the
+                            above copyright notice, this list of conditions and
+                            the following disclaimer in the documentation and/or
+                            other materials provided with the distribution.
+                          </Text>
+                          <Text fontSize="$sm" color="$neutral11">
+                            3. Neither the name of the copyright holder nor the
+                            names of its contributors may be used to endorse or
+                            promote products derived from this software without
+                            specific prior written permission.
+                          </Text>
+                          <Text fontSize="$sm" color="$neutral10" mt="$4">
+                            THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS
+                            AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+                            WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+                            IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+                            FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+                            SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+                            FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+                            EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+                            NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+                            SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+                            INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+                            LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
+                            TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+                            ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+                            ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+                          </Text>
                         </VStack>
                       </Box>
-                      <QuickActionsPanel />
-                    </HStack>
-                  </TabPanel>
-                </Show>
-
-                {/* Licenses Tab - NO QUICK ACTIONS! */}
-                <TabPanel
-                  flex={1}
-                  p="$8"
-                  pt="$14"
-                  h="100%"
-                  overflowY="auto"
-                  bg="$neutral1"
-                >
-                  <Box {...cardStyle}>
-                    <VStack spacing="$4" alignItems="stretch">
-                      <Heading level="3" size="base">
-                        Copyright Notice: steam.exe and lsteamclient.dll (in the
-                        sidecar folder)
-                      </Heading>
-                      <Text fontSize="$sm" color="$neutral11">
-                        Copyright (c) 2015, 2019, 2020, 2021, 2022 Valve
-                        Corporation
-                      </Text>
-                      <Text fontSize="$sm" color="$neutral11">
-                        All rights reserved.
-                      </Text>
-                      <Text fontSize="$sm" color="$neutral11">
-                        Redistribution and use in source and binary forms, with
-                        or without modification, are permitted provided that the
-                        following conditions are met:
-                      </Text>
-                      <Text fontSize="$sm" color="$neutral11">
-                        1. Redistributions of source code must retain the above
-                        copyright notice, this list of conditions and the
-                        following disclaimer.
-                      </Text>
-                      <Text fontSize="$sm" color="$neutral11">
-                        2. Redistributions in binary form must reproduce the
-                        above copyright notice, this list of conditions and the
-                        following disclaimer in the documentation and/or other
-                        materials provided with the distribution.
-                      </Text>
-                      <Text fontSize="$sm" color="$neutral11">
-                        3. Neither the name of the copyright holder nor the
-                        names of its contributors may be used to endorse or
-                        promote products derived from this software without
-                        specific prior written permission.
-                      </Text>
-                      <Text fontSize="$sm" color="$neutral10" mt="$4">
-                        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
-                        CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
-                        WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-                        WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-                        PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-                        COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
-                        DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-                        CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-                        PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
-                        USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-                        CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-                        CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-                        NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
-                        USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
-                        OF SUCH DAMAGE.
-                      </Text>
-                    </VStack>
-                  </Box>
-                </TabPanel>
-              </Tabs>
-            </HStack>
-          </ModalBody>
-        </ModalContent>
+                    </TabPanel>
+                  </Tabs>
+                </HStack>
+              </VStack>
+            </ModalBody>
+          </ModalContent>
+          <Modal
+            opened={recommendedLicenseOpen()}
+            onClose={() => {
+              pendingRecommendedDistro = undefined;
+              setRecommendedLicenseOpen(false);
+            }}
+            size="full"
+            motionPreset="none"
+          >
+            <ModalOverlay />
+            <ModalContent margin={0} borderRadius={0}>
+              <D3DMetalLicense
+                locale={locale}
+                toolkitVersion={CROSSARCH_TOOLKIT_VERSION}
+                loadLicense={() => loadD3DMetalLicense(aria2)}
+                onAccept={() => {
+                  const distro = pendingRecommendedDistro;
+                  pendingRecommendedDistro = undefined;
+                  setRecommendedLicenseOpen(false);
+                  void finishApplyingRecommended(distro, true);
+                }}
+                onCancel={async () => {
+                  pendingRecommendedDistro = undefined;
+                  setRecommendedLicenseOpen(false);
+                }}
+              />
+            </ModalContent>
+          </Modal>
+        </>
       );
     },
     config: config as Config, // FIXME: better method than type assertation?
@@ -629,9 +883,11 @@ export async function createConfiguration({
 }
 
 export async function createInitialSetupConfiguration({
+  aria2,
   locale,
   defaultWineDistro,
 }: {
+  aria2: Aria2;
   locale: Locale;
   defaultWineDistro: WineDistribution;
 }) {
@@ -653,6 +909,12 @@ export async function createInitialSetupConfiguration({
     config,
     supportsD3d12: () => selectedDistro().attributes.supportsD3d12 === true,
     nativeNVK: () => selectedDistro().attributes.renderBackend === "dxvk-nvk",
+  });
+  const [CA] = await createCrossarch({
+    aria2,
+    locale,
+    config,
+    supported: () => selectedDistro().attributes.supportsCrossarch === true,
   });
   const [MFR] = await createMaxFrameRateConfig({ locale, config });
   const [MH] = await createMetalHUDConfig({ locale, config });
@@ -893,6 +1155,8 @@ export async function createInitialSetupConfiguration({
                         </SelectContent>
                       </Select>
                     </FormControl>
+                    <Divider />
+                    <CA />
                   </VStack>
                 </Box>
               </TabPanel>

@@ -63,3 +63,20 @@ Check them on future merges:
 - Upstream's inline `hyg` settings (Steam helper on) are dropped when the conflicted
   `applyRecommendedSettings` is resolved toward the fork. They now live in
   `src/config/recommended-settings.ts` with tests.
+
+## Upstream Wine 12 ARM64, CrossArch, live settings and Sophon merge
+
+Check these interactions on future merges:
+
+- Upstream's `getRecommendedWineDistribution()` prefers Wine 12 ARM64 and
+  `recommendedUsesCrossarch()` triggers the Apple CrossArchitecture license flow.
+  Both live in `src/config/recommended-settings.ts` and must preserve an active
+  or preferred `driver-nvk-wine-11.0-1` profile so NVK never switches runtimes
+  or prompts for Apple CrossArchitecture.
+- `Wine.setProps` accepts optional `useCrossarch` and writes `Wow64\amd64` only
+  when `distro.attributes.supportsCrossarch` is true (never on NVK).
+- `openCmdWindow` accepts `useActiveSyncEnv` from live Settings while keeping
+  `WINEMSYNC=1` from `WINE_SYNC_ENV`.
+- Upstream `src/config/index.tsx` wraps the Settings modal body in a `VStack`
+  for the running-game banner; keep `<DH />` (DXVK / NVK HUD) inside the
+  General tab for `dxvk-nvk` rather than letting git misplace it near Game tab.

@@ -30,12 +30,12 @@ choices remain; use **Apply Recommended Settings** to update an older GI profile
 Based on [Yet another anime game launcher](https://github.com/yaagl/yet-another-anime-game-launcher).
 
 ## Current Supported Game Version:
-### GI: 5.3.0+ OS/CN **
+### GI: 5.3.0+ OS/CN
 ### HSR: 4.3.0+ OS/CN
 ### ZZZ: 3.0.0+ OS/CN
 ### Petit Planet: 1.0.0+ OS/CN(alpha)
 
-#### **: Starting from release 0.3.12 using DXMT 0.74, you need to update to Sequoia or later. Sonoma is getting old and is lacking technical features to improve the translation.
+#### Upstream YAAGL recommends macOS 26.4+ (and plans to drop Intel support with macOS 28). This NVK fork continues to target Intel macOS 15.5+ / Tahoe with supported NVIDIA GPUs.
 
 ## For Linux users
 [Anime Games Launcher](https://github.com/an-anime-team/anime-games-launcher) is a universal linux launcher for anime games

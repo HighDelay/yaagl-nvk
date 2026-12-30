@@ -18,6 +18,7 @@ import { WineDistribution } from "./distro";
 import { initializeNVKState, loadNVKRuntime, recordNVKLaunch } from "./nvk";
 import { nvkEnvironment, nvkPrefix } from "./nvk-contract";
 import { WINE_SYNC_ENV } from "./sync-environment";
+import { getX64Emulator } from "./crossarch";
 
 export async function createWine(options: {
   prefix: string;
@@ -34,6 +35,7 @@ export async function createWine(options: {
         )
       : undefined;
   const loaderBin = nvk ? nvk.wine : await getCorrectWineBinary();
+  let activeSyncEnv: Record<string, string> = {};
   const selectedPrefix = nvk ? nvkPrefix(options.prefix) : options.prefix;
   const nvkState = nvk ? await initializeNVKState() : "";
   let dxvkHudEnabled = true;
@@ -92,6 +94,12 @@ export async function createWine(options: {
         VKD3D_LOG_FILE: toWinePath(join(directory, "vkd3d.log")),
       };
     }
+    if (env?.WINEMSYNC || env?.WINEESYNC) {
+      activeSyncEnv = {
+        ...(env.WINEESYNC ? { WINEESYNC: env.WINEESYNC } : {}),
+        ...(env.WINEMSYNC ? { WINEMSYNC: env.WINEMSYNC } : {}),
+      };
+    }
     return await unixExec2(
       program == "copy"
         ? [loaderBin, "cmd", "/c", program, ...args]
@@ -103,15 +111,23 @@ export async function createWine(options: {
   }
 
   async function waitUntilServerOff() {
-    return await unixExec2([join(dirname(loaderBin), "wineserver"), "-w"], {
-      ...getEnvironmentVariables(),
-    });
+    try {
+      return await unixExec2([join(dirname(loaderBin), "wineserver"), "-w"], {
+        ...getEnvironmentVariables(),
+      });
+    } finally {
+      activeSyncEnv = {};
+    }
   }
 
   async function killServer() {
-    return await unixExec2([join(dirname(loaderBin), "wineserver"), "-k"], {
-      ...getEnvironmentVariables(),
-    });
+    try {
+      return await unixExec2([join(dirname(loaderBin), "wineserver"), "-k"], {
+        ...getEnvironmentVariables(),
+      });
+    } finally {
+      activeSyncEnv = {};
+    }
   }
 
   function toWinePath(absPath: string) {
@@ -145,7 +161,13 @@ export async function createWine(options: {
     return selected;
   }
 
-  async function openCmdWindow({ gameDir }: { gameDir: string }) {
+  async function openCmdWindow({
+    gameDir,
+    useActiveSyncEnv = false,
+  }: {
+    gameDir: string;
+    useActiveSyncEnv?: boolean;
+  }) {
     return await unixExec2(
       [
         `osascript`,
@@ -159,6 +181,7 @@ export async function createWine(options: {
           "script",
           `"${build([loaderBin, "cmd"], {
             ...getEnvironmentVariables(),
+            ...(useActiveSyncEnv ? activeSyncEnv : {}),
             WINEPATH: toWinePath(gameDir),
           })
             .replaceAll("\\", "\\\\")
@@ -185,6 +208,7 @@ export async function createWine(options: {
     retina: boolean;
     leftCmd: boolean;
     gameControllerFix?: boolean;
+    useCrossarch?: boolean;
     dxvkHud?: boolean;
     useNVKD3D12?: boolean;
     useNVKDLSS?: boolean;
@@ -204,6 +228,11 @@ export async function createWine(options: {
       throw new Error(
         "Update the driver Wine/NVK runtime to a build containing NGX/NVAPI for DLSS."
       );
+    const x64Emulator = options.distro.attributes.supportsCrossarch
+      ? `reg add "HKLM\\Software\\Microsoft\\Wow64\\amd64" /ve /t REG_SZ /d ${getX64Emulator(
+          Boolean(props.useCrossarch)
+        )} /f\n`
+      : "";
     const cmd = `@echo off
 cd "%~dp0"
 reg add "HKEY_CURRENT_USER\\Software\\Wine\\Mac Driver" /v RetinaMode /t REG_SZ /d ${
@@ -216,7 +245,7 @@ reg add "HKLM\\System\\CurrentControlSet\\Services\\winebus" /v DisableHidraw /t
       props.gameControllerFix ? 1 : 0
     } /f
 reg add "HKLM\\System\\CurrentControlSet\\Services\\winebus" /v "Enable SDL" /t REG_DWORD /d 1 /f
-`;
+${x64Emulator}`;
     await writeFile(resolve("winedrv_config.bat"), cmd);
     await exec(
       "cmd",
