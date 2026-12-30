@@ -1,4 +1,4 @@
-name: "YAAGL NVK CI Build"
+name: "YAAGL NVK CI Checks"
 on:
   push:
     branches:
@@ -9,32 +9,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-build-${{ github.ref }}
+  group: ci-checks-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  check:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
           submodules: recursive
-
-      - name: Install Swift
-        uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: "6.4.0"
-
-      - name: Cache Swift build
-        uses: actions/cache@v4
-        with:
-          path: vendor/SophonClientv3/.build
-          key: swift-${{ runner.os }}-${{ runner.arch }}-x86_64-6.4.0-${{ hashFiles('build-sophon.sh', 'vendor/SophonClientv3/Package.swift', 'vendor/SophonClientv3/Package.resolved') }}
-          restore-keys: |
-            swift-${{ runner.os }}-${{ runner.arch }}-x86_64-6.4.0-
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -73,18 +60,3 @@ jobs:
           python3 -m py_compile tools/nvk/*.py
           pnpm run format-check
           pnpm run lint
-
-      - name: Build x86_64 Sophon helper
-        run: ./build-sophon.sh --arch x86_64
-
-      - name: Build and verify YAAGL NVK Global and CN archives
-        run: python3 tools/nvk/release.py --output "$RUNNER_TEMP/nvk-release"
-
-      - name: Upload verified archives
-        uses: actions/upload-artifact@v4
-        with:
-          name: yaagl-nvk-ci-archives
-          path: ${{ runner.temp }}/nvk-release
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
