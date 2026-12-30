@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 from update_manifest import write_manifest
 
 repo = Path(__file__).resolve().parents[2]
-version = "0.3.0"
+DEFAULT_VERSION = "0.3.0"
 games = {
     "zzz": {"name": "ZZZ", "channel": "nap", "icon": "ZZZ_Bang.cr.png"},
     "gi": {"name": "Genshin Impact", "channel": "hk4e", "icon": "Paimon.cr.png"},
@@ -23,7 +24,15 @@ parser.add_argument("--game", choices=games, required=True)
 parser.add_argument("--region", choices=["global", "cn"], default="global")
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--game-dir", type=Path)
+parser.add_argument(
+    "--version",
+    default=DEFAULT_VERSION,
+    help="launcher package version in x.y.z format (default: %(default)s)",
+)
 args = parser.parse_args()
+version = args.version
+if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    raise SystemExit("Version must use x.y.z format: " + version)
 game = games[args.game]
 channel = game["channel"] + ("os" if args.region == "global" else "cn")
 root = args.output.resolve()

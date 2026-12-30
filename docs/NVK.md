@@ -282,12 +282,28 @@ python3 tools/nvk/package.py --game hsr --region global --output /absolute/new/Y
 python3 tools/nvk/package.py --game pp --region global --output /absolute/new/YAAGL-NVK-PP
 python3 tools/nvk/combine.py \
   --zzz /absolute/new/YAAGL-NVK-ZZZ --gi /absolute/new/YAAGL-NVK-GI \
-  --hsr /absolute/new/YAAGL-NVK-HSR --output /absolute/new/YAAGL-NVK-0.2.2
+  --hsr /absolute/new/YAAGL-NVK-HSR --pp /absolute/new/YAAGL-NVK-PP \
+  --output /absolute/new/YAAGL-NVK-0.3.0-Global
 ```
+
+To build, verify and archive both `YAAGL-NVK-x.x.x-Global.tar.gz`,
+`YAAGL-NVK-x.x.x-CN.tar.gz` and `SHA256SUMS` in one step (including manifest
+hashes, ad-hoc code signatures, `x86_64` architecture checks and clean archive
+content checks):
+
+```sh
+python3 tools/nvk/release.py --version 0.3.1 --output /absolute/new/release-assets
+```
+
+In GitHub Actions, **Release YAAGL NVK** (`.github/workflows/build-ontag.yaml`)
+runs automatically on `v<x.x.x>-nvk` tags or manually via `workflow_dispatch`
+with a `version` input, producing both Global and CN archives plus `SHA256SUMS`
+as workflow artifacts and a draft GitHub Release for review.
 
 Add `--pp /absolute/new/YAAGL-NVK-PP` to the combiner to include Petit Planet;
 without it the archive stays the original three-game package.
-Use `--region cn` for CN builds. The combiner verifies fresh launcher file hashes
+Use `--region cn` for CN builds, or pass `--version x.y.z` to `package.py`.
+The combiner verifies fresh launcher file hashes
 and excludes runtime, prefix and account state. Upstream self-updates remain
 disabled until this fork has its own update channel. Do not release used launcher
 folders or raw launcher console logs, which can include local RPC credentials.

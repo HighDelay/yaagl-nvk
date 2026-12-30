@@ -1,14 +1,24 @@
-name: "Regular CI Build"
+name: "YAAGL NVK CI Build"
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
         with:
           fetch-depth: 1
           submodules: recursive
@@ -22,16 +32,17 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vendor/SophonClientv3/.build
-          key: swift-${{ runner.os }}-${{ runner.arch }}-6.3.3-${{ hashFiles('build-sophon.sh', 'vendor/SophonClientv3/Package.swift', 'vendor/SophonClientv3/Package.resolved') }}
+          key: swift-${{ runner.os }}-${{ runner.arch }}-x86_64-6.4.0-${{ hashFiles('build-sophon.sh', 'vendor/SophonClientv3/Package.swift', 'vendor/SophonClientv3/Package.resolved') }}
+          restore-keys: |
+            swift-${{ runner.os }}-${{ runner.arch }}-x86_64-6.4.0-
 
       - name: Install Node.js
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - uses: pnpm/action-setup@v2
-        name: Install pnpm
-        id: pnpm-install
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
         with:
           version: 9
           run_install: false
@@ -39,11 +50,10 @@ jobs:
       - name: Get pnpm store directory
         id: pnpm-cache
         shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
+        run: echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v3
-        name: Setup pnpm cache
+      - name: Setup pnpm cache
+        uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
@@ -53,33 +63,28 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build app
+      - name: Configure and run checks
         run: |
           ./configure.sh
+          pnpm exec tsc
+          pnpm exec vitest run --threads=false
+          node --test tools/nvk/test_update.cjs
+          python3 -m unittest tools/nvk/test_launch.py
+          python3 -m py_compile tools/nvk/*.py
           pnpm run format-check
           pnpm run lint
-          YAAGL_CHANNEL_CLIENT=hk4ecn node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=hk4eos node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=bh3glb node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=hkrpgcn node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=hkrpgos node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=napcn node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=napos node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=hygcn node ./build-app.js
-          YAAGL_CHANNEL_CLIENT=hygos node ./build-app.js
 
-      # - name: Tar app
-      #   run: |
-      #     tar -zcf Yaagl.tar.gz Yaagl.app
-      #     tar -zcf "Yaagl OS.tar.gz" "Yaagl OS.app"
-      #     tar -zcf "Yaagl Honkai Global.tar.gz" "Yaagl Honkai Global.app"
-      # - name: Upload artifact - app
-      #   uses: actions/upload-artifact@v3
-      #   with:
-      #     name: app
-      #     path: Yaagl.tar.gz
-      # - name: Upload artifact - app-os
-      #   uses: actions/upload-artifact@v3
-      #   with:
-      #     name: app-os
-      #     path: "Yaagl OS.tar.gz"
+      - name: Build x86_64 Sophon helper
+        run: ./build-sophon.sh --arch x86_64
+
+      - name: Build and verify YAAGL NVK Global and CN archives
+        run: python3 tools/nvk/release.py --output "$RUNNER_TEMP/nvk-release"
+
+      - name: Upload verified archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: yaagl-nvk-ci-archives
+          path: ${{ runner.temp }}/nvk-release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

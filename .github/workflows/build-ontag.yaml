@@ -1,22 +1,63 @@
-name: "Build Latest (when new tag created)"
+name: "Release YAAGL NVK"
 on:
   push:
     tags:
-      - '*'
-env:
-  YAAGL_VERSION: ${{ github.ref_name }}
+      - 'v*-nvk'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (x.y.z), e.g. 0.3.1 (produces YAAGL-NVK-x.x.x-Global.tar.gz and -CN.tar.gz)"
+        required: true
+        type: string
+      create_release:
+        description: "Create or update a GitHub Release for tag v<version>-nvk"
+        required: false
+        default: true
+        type: boolean
+      draft:
+        description: "Keep the GitHub Release as a draft for review before publishing"
+        required: false
+        default: true
+        type: boolean
+
 permissions:
-  contents: "write"
-  packages: "write"
-  pull-requests: "read"
+  contents: write
+
 jobs:
-  build:
-    # NVK archives use tools/nvk and the verified release-upload workflow.
-    if: ${{ !endsWith(github.ref_name, '-nvk') }}
+  release:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
+      - name: Resolve release version and tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            VERSION="${VERSION%-nvk}"
+            CREATE_RELEASE="true"
+            DRAFT="true"
+          else
+            RAW="${{ inputs.version }}"
+            VERSION="${RAW#v}"
+            VERSION="${VERSION%-nvk}"
+            TAG="v${VERSION}-nvk"
+            CREATE_RELEASE="${{ inputs.create_release }}"
+            DRAFT="${{ inputs.draft }}"
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid YAAGL NVK release version '$VERSION' (expected x.y.z, tag v<x.y.z>-nvk)"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "create_release=$CREATE_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
         with:
           fetch-depth: 1
           submodules: recursive
@@ -30,16 +71,17 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vendor/SophonClientv3/.build
-          key: swift-${{ runner.os }}-${{ runner.arch }}-6.3.3-${{ hashFiles('build-sophon.sh', 'vendor/SophonClientv3/Package.swift', 'vendor/SophonClientv3/Package.resolved') }}
+          key: swift-${{ runner.os }}-${{ runner.arch }}-x86_64-6.4.0-${{ hashFiles('build-sophon.sh', 'vendor/SophonClientv3/Package.swift', 'vendor/SophonClientv3/Package.resolved') }}
+          restore-keys: |
+            swift-${{ runner.os }}-${{ runner.arch }}-x86_64-6.4.0-
 
       - name: Install Node.js
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - uses: pnpm/action-setup@v2
-        name: Install pnpm
-        id: pnpm-install
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
         with:
           version: 9
           run_install: false
@@ -47,11 +89,10 @@ jobs:
       - name: Get pnpm store directory
         id: pnpm-cache
         shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
+        run: echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v3
-        name: Setup pnpm cache
+      - name: Setup pnpm cache
+        uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
@@ -61,91 +102,75 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build app
+      - name: Configure and run full validation suite
         run: |
           ./configure.sh
-          YAAGL_CHANNEL_CLIENT=hk4ecn node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_hk4ecn.neu
-          YAAGL_CHANNEL_CLIENT=hk4eos node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_hk4eos.neu 
-          YAAGL_CHANNEL_CLIENT=bh3glb node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_bh3glb.neu
-          YAAGL_CHANNEL_CLIENT=hkrpgcn node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_hkrpgcn.neu
-          YAAGL_CHANNEL_CLIENT=hkrpgos node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_hkrpgos.neu
-          YAAGL_CHANNEL_CLIENT=napcn node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_napcn.neu
-          YAAGL_CHANNEL_CLIENT=napos node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_napos.neu
-          YAAGL_CHANNEL_CLIENT=hygcn node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_hygcn.neu
-          YAAGL_CHANNEL_CLIENT=hygos node ./build-app.js
-          cp dist/Yaagl/resources.neu resources_hygos.neu
+          pnpm exec tsc
+          pnpm exec vitest run --threads=false
+          node --test tools/nvk/test_update.cjs
+          python3 -m unittest tools/nvk/test_launch.py
+          python3 -m py_compile tools/nvk/*.py
+          pnpm run format-check
+          pnpm run lint
 
-      - name: Setup Node 20 for DMG creation
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+      - name: Build x86_64 Sophon helper
+        run: ./build-sophon.sh --arch x86_64
 
-      - name: Tar app and Create DMG
+      - name: Build and verify YAAGL-NVK Global and CN archives
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          npm install -g create-dmg
-          
-          # Standard tarballs for auto-updater
-          tar -zcf Yaagl.app.tar.gz Yaagl.app
-          tar -zcf "Yaagl OS.app.tar.gz" "Yaagl OS.app"
-          tar -zcf "Yaagl Honkai Global.app.tar.gz" "Yaagl Honkai Global.app"
-          tar -zcf "Yaagl HSR.app.tar.gz" "Yaagl HSR.app"
-          tar -zcf "Yaagl HSR OS.app.tar.gz" "Yaagl HSR OS.app"
-          tar -zcf "Yaagl ZZZ.app.tar.gz" "Yaagl ZZZ.app"
-          tar -zcf "Yaagl ZZZ OS.app.tar.gz" "Yaagl ZZZ OS.app"
-          tar -zcf "Yaagl PP.app.tar.gz" "Yaagl PP.app"
-          tar -zcf "Yaagl PP OS.app.tar.gz" "Yaagl PP OS.app"
-          
-          # DMGs for manual downloads
-          create-dmg --no-code-sign --dmg-title="Yaagl" "Yaagl.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl.dmg"
-          
-          create-dmg --no-code-sign --dmg-title="Yaagl OS" "Yaagl OS.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl OS.dmg"
-          
-          create-dmg --no-code-sign --dmg-title="Yaagl Honkai Global" "Yaagl Honkai Global.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl Honkai Global.dmg"
-          
-          create-dmg --no-code-sign --dmg-title="Yaagl HSR" "Yaagl HSR.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl HSR.dmg"
-          
-          create-dmg --no-code-sign --dmg-title="Yaagl HSR OS" "Yaagl HSR OS.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl HSR OS.dmg"
-          
-          create-dmg --no-code-sign --dmg-title="Yaagl ZZZ" "Yaagl ZZZ.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl ZZZ.dmg"
-          
-          create-dmg --no-code-sign --dmg-title="Yaagl ZZZ OS" "Yaagl ZZZ OS.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl ZZZ OS.dmg"
+          python3 tools/nvk/release.py \
+            --version "$RELEASE_VERSION" \
+            --output "$RUNNER_TEMP/nvk-release"
 
-          create-dmg --no-code-sign --dmg-title="Yaagl PP" "Yaagl PP.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl PP.dmg"
-
-          create-dmg --no-code-sign --dmg-title="Yaagl PP OS" "Yaagl PP OS.app" || true
-          mv "Yet Another Anime Game Launcher "*.dmg "Yaagl PP OS.dmg"
-
-      - name: Generate prerelease
-        uses: "marvinpinto/action-automatic-releases@latest"
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
         with:
-          repo_token: "${{ secrets.GITHUB_TOKEN }}"
-          draft: true
-          title: "Release ${{ github.ref_name }}"
-          files: |
-            *.dmg
-            *.app.tar.gz
-            resources_hk4ecn.neu
-            resources_hk4eos.neu
-            resources_bh3glb.neu
-            resources_hkrpgcn.neu
-            resources_hkrpgos.neu
-            resources_napcn.neu
-            resources_napos.neu
-            resources_hygcn.neu
-            resources_hygos.neu
+          name: yaagl-nvk-${{ steps.meta.outputs.version }}
+          path: ${{ runner.temp }}/nvk-release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Create or update GitHub Release
+        if: ${{ steps.meta.outputs.create_release == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_DRAFT: ${{ steps.meta.outputs.draft }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ASSETS_DIR="$RUNNER_TEMP/nvk-release"
+          GLOBAL_ARCHIVE="$ASSETS_DIR/YAAGL-NVK-${RELEASE_VERSION}-Global.tar.gz"
+          CN_ARCHIVE="$ASSETS_DIR/YAAGL-NVK-${RELEASE_VERSION}-CN.tar.gz"
+          CHECKSUMS="$ASSETS_DIR/SHA256SUMS"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+
+          cat > "$NOTES_FILE" <<EOF
+          Separate **Global** and **CN** archives, each containing ZZZ, Genshin Impact, Honkai Star Rail and Petit Planet (\`PP/\`).
+
+          - **Updating**: run \`Update YAAGL NVK.command\` from the new archive. An existing installation updates while preserving Wine, prefixes, preferences and caches. To add Petit Planet to an older three-game installation, copy \`PP/\` from the archive into your installation.
+          - Keeps **\`WINEMSYNC=1\`**, the installed driver provider (\`/Library/GPUBundles/nvmtl/wine\`) and the D3D11 default. Archives contain launchers only; Wine downloads during setup. See the [setup guide](https://github.com/${GITHUB_REPOSITORY}/blob/${RELEASE_SHA}/docs/NVK.md).
+          - Built and verified by CI: launcher unit tests, TypeScript, formatting, lint, updater checks, launch-wrapper checks, all eight frontend builds, ad-hoc code signatures, \`x86_64\` architecture checks, manifest hashes and clean archive contents. Hardware gameplay testing should be confirmed separately before publishing.
+          EOF
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$GLOBAL_ARCHIVE" "$CN_ARCHIVE" "$CHECKSUMS" --clobber
+          else
+            CREATE_ARGS=(
+              "$RELEASE_TAG"
+              "$GLOBAL_ARCHIVE"
+              "$CN_ARCHIVE"
+              "$CHECKSUMS"
+              --target "$RELEASE_SHA"
+              --title "YAAGL NVK ${RELEASE_VERSION}"
+              --notes-file "$NOTES_FILE"
+            )
+            if [ "$RELEASE_DRAFT" = "true" ]; then
+              CREATE_ARGS+=(--draft)
+            fi
+            gh release create "${CREATE_ARGS[@]}"
+          fi

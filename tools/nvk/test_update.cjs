@@ -273,10 +273,11 @@ for (const move of [1, 2, 15, 35])
   });
 test("failure in HSR after the other games changed restores all games", () => {
   const f = setup(true),
-    original = f.io.move;
+    original = f.io.move,
+    target = fs.realpathSync(f.target);
   let injected = false;
   f.io.move = (from, to) => {
-    if (!injected && to === path.join(f.target, "HSR/launcher-data/dist")) {
+    if (!injected && to === path.join(target, "HSR/launcher-data/dist")) {
       injected = true;
       throw Error("late failure");
     }
